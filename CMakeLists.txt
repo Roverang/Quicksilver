@@ -23,6 +23,7 @@ endif()
 
 add_library(quicksilver_core STATIC
   src/byte_buffer.cpp
+  src/clock.cpp
   src/commands/dispatcher.cpp
   src/network/client_table.cpp
   src/network/connection.cpp
