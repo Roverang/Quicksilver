@@ -2,16 +2,49 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cstdint>
 #include <limits>
 #include <string>
 #include <string_view>
 #include <utility>
 
+#include "quicksilver/parse_integer.h"
 #include "quicksilver/protocol/resp_writer.h"
 
 namespace quicksilver {
 
 namespace {
+
+char to_lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
+
+bool matches(std::string_view input, std::string_view lowercase_name) {
+    return input.size() == lowercase_name.size() &&
+           std::equal(input.begin(), input.end(), lowercase_name.begin(),
+                      [](char a, char b) { return to_lower(a) == b; });
+}
+
+void write_invalid_expire_time(ByteBuffer& out, std::string_view command) {
+    resp::write_error(out, "ERR invalid expire time in '" + std::string(command) + "' command");
+}
+
+// Parses a duration given in units of `unit_ms`. On failure, writes an error reply
+// and returns false. The result may be negative but its magnitude is at most
+// Store::kMaxTtlMs.
+bool parse_ttl(std::string_view text, std::int64_t unit_ms, std::string_view command,
+               ByteBuffer& out, std::int64_t& ttl_ms) {
+    std::int64_t amount = 0;
+    if (!parse_integer(text, amount)) {
+        resp::write_error(out, "ERR value is not an integer or out of range");
+        return false;
+    }
+    const std::int64_t limit = Store::kMaxTtlMs / unit_ms;
+    if (amount > limit || amount < -limit) {
+        write_invalid_expire_time(out, command);
+        return false;
+    }
+    ttl_ms = amount * unit_ms;
+    return true;
+}
 
 void ping(Store&, Request& args, ByteBuffer& out) {
     if (args.size() == 2) {
@@ -32,12 +65,41 @@ void get(Store& store, Request& args, ByteBuffer& out) {
 }
 
 void set(Store& store, Request& args, ByteBuffer& out) {
-    if (args.size() > 3) {  // Options such as EX arrive in Phase 4.
+    // SET key value [EX seconds | PX milliseconds]
+    if (args.size() == 3) {
+        store.set(std::move(args[1]), std::move(args[2]));
+        resp::write_simple_string(out, "OK");
+        return;
+    }
+    const bool seconds = matches(args[3], "ex");
+    if (args.size() != 5 || !(seconds || matches(args[3], "px"))) {
         resp::write_error(out, "ERR syntax error");
         return;
     }
-    store.set(std::move(args[1]), std::move(args[2]));
+    std::int64_t ttl_ms = 0;
+    if (!parse_ttl(args[4], seconds ? 1000 : 1, "set", out, ttl_ms)) {
+        return;
+    }
+    if (ttl_ms <= 0) {  // Unlike EXPIRE, where this means "delete now".
+        write_invalid_expire_time(out, "set");
+        return;
+    }
+    store.set(std::move(args[1]), std::move(args[2]), ttl_ms);
     resp::write_simple_string(out, "OK");
+}
+
+void expire(Store& store, Request& args, ByteBuffer& out) {
+    std::int64_t ttl_ms = 0;
+    if (parse_ttl(args[2], 1000, "expire", out, ttl_ms)) {
+        resp::write_integer(out, store.expire(args[1], ttl_ms) ? 1 : 0);
+    }
+}
+
+void ttl(Store& store, Request& args, ByteBuffer& out) {
+    const std::int64_t ms = store.ttl_ms(args[1]);
+    // -1 and -2 are part of the protocol. Real durations round to the nearest
+    // second, as in Redis.
+    resp::write_integer(out, ms < 0 ? ms : (ms + 500) / 1000);
 }
 
 void del(Store& store, Request& args, ByteBuffer& out) {
@@ -63,15 +125,9 @@ constexpr Command kCommands[] = {
     {"del", 2, kUnlimited, del},
     {"ping", 1, 2, ping},
     {"echo", 2, 2, echo},
+    {"expire", 3, 3, expire},
+    {"ttl", 2, 2, ttl},
 };
-
-char to_lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
-
-bool matches(std::string_view input, std::string_view lowercase_name) {
-    return input.size() == lowercase_name.size() &&
-           std::equal(input.begin(), input.end(), lowercase_name.begin(),
-                      [](char a, char b) { return to_lower(a) == b; });
-}
 
 }  // namespace
 

@@ -7,6 +7,8 @@ namespace {
 
 using namespace std::string_literals;
 
+std::int64_t g_now = 0;
+
 class DispatcherTest : public testing::Test {
 protected:
     std::string run(Request request) {
@@ -15,7 +17,9 @@ protected:
         return std::string(out.view());
     }
 
-    Store store_;
+    void SetUp() override { g_now = 1000; }
+
+    Store store_{[] { return g_now; }};
     Dispatcher dispatcher_{store_};
 };
 
@@ -56,15 +60,84 @@ TEST_F(DispatcherTest, CommandNamesAreCaseInsensitiveButKeysAreNot) {
 
 TEST_F(DispatcherTest, RejectsWrongArity) {
     for (const Request& request : std::vector<Request>{
-             {"GET"}, {"GET", "a", "b"}, {"SET", "k"}, {"DEL"}, {"ECHO"}, {"PING", "a", "b"}}) {
+             {"GET"}, {"GET", "a", "b"}, {"SET", "k"}, {"DEL"}, {"ECHO"}, {"PING", "a", "b"},
+             {"TTL"}, {"EXPIRE", "a"}, {"EXPIRE", "a", "1", "NX"}}) {
         EXPECT_NE(run(request).find("-ERR wrong number of arguments for '"), std::string::npos)
             << request[0];
     }
 }
 
 TEST_F(DispatcherTest, UnsupportedSetOptionsDoNotWrite) {
-    EXPECT_EQ(run({"SET", "k", "v", "EX", "10"}), "-ERR syntax error\r\n");
+    for (const Request& request : std::vector<Request>{{"SET", "k", "v", "NX"},
+                                                       {"SET", "k", "v", "EX"},
+                                                       {"SET", "k", "v", "ZZ", "10"},
+                                                       {"SET", "k", "v", "EX", "1", "PX", "1"}}) {
+        EXPECT_EQ(run(request), "-ERR syntax error\r\n");
+    }
     EXPECT_EQ(store_.size(), 0u);
+}
+
+TEST_F(DispatcherTest, SetWithExpiration) {
+    EXPECT_EQ(run({"SET", "s", "v", "EX", "10"}), "+OK\r\n");
+    EXPECT_EQ(run({"SET", "ms", "v", "px", "2500"}), "+OK\r\n");
+    EXPECT_EQ(run({"TTL", "s"}), ":10\r\n");
+    g_now += 2499;
+    EXPECT_EQ(run({"GET", "ms"}), "$1\r\nv\r\n");
+    g_now += 1;
+    EXPECT_EQ(run({"GET", "ms"}), "$-1\r\n");
+    EXPECT_EQ(run({"SET", "s", "v"}), "+OK\r\n");
+    EXPECT_EQ(run({"TTL", "s"}), ":-1\r\n");
+}
+
+TEST_F(DispatcherTest, ExpireAndTtl) {
+    EXPECT_EQ(run({"TTL", "k"}), ":-2\r\n");
+    EXPECT_EQ(run({"EXPIRE", "k", "10"}), ":0\r\n");
+    run({"SET", "k", "v"});
+    EXPECT_EQ(run({"TTL", "k"}), ":-1\r\n");
+    EXPECT_EQ(run({"EXPIRE", "k", "10"}), ":1\r\n");
+    g_now += 400;
+    EXPECT_EQ(run({"TTL", "k"}), ":10\r\n");  // 9.6 s left.
+    g_now += 200;
+    EXPECT_EQ(run({"TTL", "k"}), ":9\r\n");  // 9.4 s left.
+    EXPECT_EQ(run({"EXPIRE", "k", "100"}), ":1\r\n");
+    g_now += 50000;
+    EXPECT_EQ(run({"TTL", "k"}), ":50\r\n");
+    g_now += 50000;
+    EXPECT_EQ(run({"TTL", "k"}), ":-2\r\n");
+    EXPECT_EQ(run({"DEL", "k"}), ":0\r\n");
+}
+
+TEST_F(DispatcherTest, ExpireWithZeroOrNegativeDurationDeletes) {
+    for (const char* seconds : {"0", "-1", "-1000"}) {
+        run({"SET", "k", "v"});
+        EXPECT_EQ(run({"EXPIRE", "k", seconds}), ":1\r\n");
+        EXPECT_EQ(run({"GET", "k"}), "$-1\r\n");
+    }
+}
+
+TEST_F(DispatcherTest, InvalidDurationsChangeNothing) {
+    run({"SET", "k", "old", "EX", "100"});
+    const std::string not_integer = "-ERR value is not an integer or out of range\r\n";
+    const std::string bad_set = "-ERR invalid expire time in 'set' command\r\n";
+    const std::string bad_expire = "-ERR invalid expire time in 'expire' command\r\n";
+    for (const char* text : {"", "abc", "1.5", " 1", "1 ", "9223372036854775808"}) {
+        EXPECT_EQ(run({"SET", "k", "new", "EX", text}), not_integer) << text;
+        EXPECT_EQ(run({"EXPIRE", "k", text}), not_integer) << text;
+    }
+    for (const char* text : {"0", "-1", "9223372036854775807", "-9223372036854775808"}) {
+        EXPECT_EQ(run({"SET", "k", "new", "EX", text}), bad_set) << text;
+        EXPECT_EQ(run({"SET", "k", "new", "PX", text}), bad_set) << text;
+    }
+    for (const char* text : {"9223372036854775807", "9223372036854775", "-9223372036854775808"}) {
+        EXPECT_EQ(run({"EXPIRE", "k", text}), bad_expire) << text;
+    }
+    EXPECT_EQ(run({"GET", "k"}), "$3\r\nold\r\n");
+    EXPECT_EQ(run({"TTL", "k"}), ":100\r\n");
+}
+
+TEST_F(DispatcherTest, AcceptsVeryLongDurations) {
+    EXPECT_EQ(run({"SET", "k", "v", "EX", "1000000000000"}), "+OK\r\n");
+    EXPECT_EQ(run({"TTL", "k"}), ":1000000000000\r\n");
 }
 
 TEST_F(DispatcherTest, UnknownCommand) {

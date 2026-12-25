@@ -287,6 +287,10 @@ class RedisCliTest(ServerTestCase):
         self.assertEqual(self.cli("--no-raw", "DEL", "k", "x"), "(integer) 1")
         self.assertEqual(self.cli("--no-raw", "GET", "k"), "(nil)")
         self.assertIn("ERR unknown command 'NOPE'", self.cli("NOPE"))
+        self.assertEqual(self.cli("SET", "k", "v", "EX", "100"), "OK")
+        self.assertIn(self.cli("--no-raw", "TTL", "k"), ("(integer) 100", "(integer) 99"))
+        self.assertEqual(self.cli("--no-raw", "EXPIRE", "k", "0"), "(integer) 1")
+        self.assertEqual(self.cli("--no-raw", "TTL", "k"), "(integer) -2")
 
     def test_value_from_stdin_and_script(self):
         self.start()
