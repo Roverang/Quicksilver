@@ -16,6 +16,7 @@ add_executable(unit_tests
   unit/byte_buffer_test.cpp
   unit/connection_test.cpp
   unit/dispatcher_test.cpp
+  unit/hash_table_test.cpp
   unit/request_parser_test.cpp
   unit/resp_writer_test.cpp
   unit/siphash_test.cpp)

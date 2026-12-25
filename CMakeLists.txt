@@ -28,6 +28,7 @@ add_library(quicksilver_core STATIC
   src/network/server.cpp
   src/protocol/request_parser.cpp
   src/protocol/resp_writer.cpp
+  src/storage/hash_table.cpp
   src/storage/siphash.cpp
   src/storage/store.cpp)
 target_include_directories(quicksilver_core PUBLIC include)
