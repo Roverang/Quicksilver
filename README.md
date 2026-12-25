@@ -4,9 +4,9 @@ An in-memory key-value server in C++17 for Linux that speaks a small subset of
 the Redis protocol (RESP2). It is an independent implementation built to study
 networking, storage and reliability. It is **not** a replacement for Redis.
 
-**Status: Phase 1 of 8.** The TCP server, protocol layer and basic commands work.
-There is no expiration, eviction or persistence yet, and the keyspace is
-temporarily backed by `std::unordered_map`; a custom hash table is next.
+**Status: Phase 2 of 8.** The TCP server, protocol layer, basic commands and a
+custom hash table with incremental rehashing work. There is no expiration,
+eviction or persistence yet.
 
 ## Build and test
 
@@ -58,7 +58,8 @@ $ redis-cli DEL greeting missing
 | `DEL key [key ...]` | Number of keys removed |
 
 Keys and values are binary-safe. See [docs/design.md](docs/design.md) for the
-architecture, limits and known limitations.
+architecture, limits and known limitations, and [docs/storage.md](docs/storage.md)
+for the hash table.
 
 ## License
 

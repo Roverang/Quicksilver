@@ -16,7 +16,9 @@
 | `Connection` | One socket, its buffers, backpressure | `poll` |
 | `RequestParser` | Bytes to requests, size limits | Sockets, commands |
 | `Dispatcher` | Command lookup, arity, execution | Sockets |
-| `Store` | The keyspace | Everything above |
+| `Store` | The keyspace, on top of `HashTable` | Everything above |
+
+The hash table is described in [storage.md](storage.md).
 
 ## Decisions
 
@@ -67,8 +69,7 @@ readable, which would spin the loop. Accepting is paused for up to 100 ms instea
 
 ## Known limitations
 
-- The keyspace is a `std::unordered_map` until Phase 2, and total memory is
-  unbounded until Phase 5.
+- Total memory is unbounded until Phase 5.
 - Memory is bounded per connection, not globally: many clients that each send
   large partial requests can still exhaust it.
 - Idle connections are never timed out.
@@ -86,3 +87,6 @@ send buffer to force partial writes. Integration tests run the real binary and u
 a separate RESP client written in Python, so a codec bug cannot cancel itself out.
 Every integration test also requires the server to exit cleanly, so a crash or a
 sanitizer report fails the test.
+
+The hash table is also compared with `std::unordered_map` over long random
+operation sequences, using both the real hash and a deliberately weak one.
