@@ -14,6 +14,7 @@ include(GoogleTest)
 
 add_executable(unit_tests
   unit/byte_buffer_test.cpp
+  unit/client_table_test.cpp
   unit/connection_test.cpp
   unit/dispatcher_test.cpp
   unit/epoll_test.cpp
