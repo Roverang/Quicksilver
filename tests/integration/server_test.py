@@ -185,6 +185,26 @@ class ProtocolTest(ServerTestCase):
             c.reply()
 
 
+class StorageTest(ServerTestCase):
+    def test_large_dataset_through_growth_and_shrinking(self):
+        self.start()
+        c = self.client()
+        count, batch = 100_000, 1000
+
+        def pipeline(command, expected):
+            for start in range(0, count, batch):
+                ids = range(start, start + batch)
+                c.send(b"".join(encode(*command(i)) for i in ids))
+                self.assertEqual([c.reply() for _ in ids], [expected(i) for i in ids])
+
+        pipeline(lambda i: ("SET", f"key:{i}", i), lambda i: "OK")
+        pipeline(lambda i: ("GET", f"key:{i}"), lambda i: str(i).encode())
+        pipeline(lambda i: ("SET", f"key:{i}", -i), lambda i: "OK")
+        pipeline(lambda i: ("DEL", f"key:{i}") if i % 10 else ("PING",),
+                 lambda i: 1 if i % 10 else "PONG")
+        pipeline(lambda i: ("GET", f"key:{i}"), lambda i: None if i % 10 else str(-i).encode())
+
+
 class ConcurrencyTest(ServerTestCase):
     def test_interleaved_clients(self):
         self.start()

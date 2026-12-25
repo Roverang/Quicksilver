@@ -2,27 +2,26 @@
 
 #include <cstddef>
 #include <string>
-#include <unordered_map>
+#include <string_view>
+
+#include "quicksilver/storage/hash_table.h"
 
 namespace quicksilver {
 
-// The keyspace. Commands depend only on this interface.
-//
-// PHASE 1 PLACEHOLDER: backed by std::unordered_map so the network and protocol
-// layers can be exercised end to end. Phase 2 replaces the backing container
-// with Quicksilver's own incrementally rehashed hash table.
+// The keyspace. Commands depend only on this interface, which will also own
+// expiration and eviction.
 class Store {
 public:
     // Returns nullptr if absent. The pointer is valid until the next mutation.
-    const std::string* get(const std::string& key) const;
+    const std::string* get(std::string_view key);
     // Inserts or overwrites.
     void set(std::string key, std::string value);
     // Returns whether the key existed.
-    bool erase(const std::string& key);
-    std::size_t size() const { return entries_.size(); }
+    bool erase(std::string_view key);
+    std::size_t size() const { return table_.size(); }
 
 private:
-    std::unordered_map<std::string, std::string> entries_;
+    HashTable table_;
 };
 
 }  // namespace quicksilver

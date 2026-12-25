@@ -26,7 +26,7 @@ gtest_discover_tests(unit_tests TEST_PREFIX "unit.")
 
 # Each class starts its own servers on kernel-assigned ports, so ctest -j is safe.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-foreach(suite Protocol Concurrency Lifecycle RedisCli)
+foreach(suite Protocol Storage Concurrency Lifecycle RedisCli)
   add_test(NAME integration.${suite}
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/integration/server_test.py
             ${suite}Test -v)
