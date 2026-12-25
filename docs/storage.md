@@ -14,7 +14,8 @@ draining_  [0]   (already moved)        exists only during a rehash
            ...
 ```
 
-Each entry holds a chain pointer, its 64-bit hash, the key and the value. The hash
+Each entry holds a chain pointer, its 64-bit hash, the key, the value and its position
+in the [expiration heap](expiration.md). The hash
 is stored so that a rehash never reads keys and a search compares keys only when
 the full hashes match. Bucket counts are powers of two, starting at 16.
 
@@ -63,7 +64,7 @@ operation O(n).
 Arrays are allocated with `calloc`. For large arrays the kernel supplies zeroed
 pages on first use, so starting a rehash does not write to the whole array.
 
-Space is O(n). On 64-bit Linux with libstdc++ an entry is 80 bytes plus allocator
+Space is O(n). On 64-bit Linux with libstdc++ an entry is 88 bytes plus allocator
 overhead, and keys or values over 15 bytes each add a separate allocation. Buckets
 are 8 bytes each: between 8 and 16 bytes per entry in a table that has only grown,
 rising to about 24 while growing, and more after deletions until shrinking catches
@@ -82,6 +83,6 @@ a long chain cannot overflow the stack.
 - Resizing only advances when operations arrive. An idle table keeps its old
   array, and keeps spare capacity after a mass deletion.
 - Entries are separate allocations, which costs cache misses compared with open
-  addressing. In exchange, entries have stable addresses, which the expiration heap
-  and LRU list can rely on later.
+  addressing. In exchange, entries have stable addresses, which the expiration
+  heap relies on.
 - Destroying a very large table at shutdown takes time proportional to its size.

@@ -19,9 +19,11 @@
 | `Connection` | One socket, its buffers, backpressure | `epoll` |
 | `RequestParser` | Bytes to requests, size limits | Sockets, commands |
 | `Dispatcher` | Command lookup, arity, execution | Sockets |
-| `Store` | The keyspace, on top of `HashTable` | Everything above |
+| `Store` | The keyspace and expiration, on top of `HashTable` and `ExpirationHeap` | Everything above |
 
-The hash table is described in [storage.md](storage.md).
+The hash table is described in [storage.md](storage.md), expiration in
+[expiration.md](expiration.md). `Server` also calls `Store` directly to reclaim
+expired keys between client turns.
 
 ## Decisions
 

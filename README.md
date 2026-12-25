@@ -4,8 +4,8 @@ An in-memory key-value server in C++17 for Linux that speaks a small subset of
 the Redis protocol (RESP2). It is an independent implementation built to study
 networking, storage and reliability. It is **not** a replacement for Redis.
 
-**Status: Phase 3 of 8.** An epoll event loop, the protocol layer, basic commands
-and a custom hash table with incremental rehashing work. There is no expiration,
+**Status: Phase 4 of 8.** An epoll event loop, the protocol layer, basic commands,
+a custom hash table with incremental rehashing and key expiration work. There is no
 eviction or persistence yet.
 
 ## Build and test
@@ -53,13 +53,15 @@ $ redis-cli DEL greeting missing
 |---|---|
 | `PING [message]` | `PONG`, or the message |
 | `ECHO message` | The message |
-| `SET key value` | `OK`. Options are not supported yet |
+| `SET key value [EX seconds \| PX milliseconds]` | `OK`. Without an option, clears any expiration |
 | `GET key` | The value, or null |
 | `DEL key [key ...]` | Number of keys removed |
+| `EXPIRE key seconds` | 1, or 0 if the key does not exist. Zero or less deletes the key |
+| `TTL key` | Seconds left, -1 without expiration, -2 if the key does not exist |
 
 Keys and values are binary-safe. See [docs/design.md](docs/design.md) for the
-architecture, limits and known limitations, and [docs/storage.md](docs/storage.md)
-for the hash table.
+architecture, limits and known limitations, [docs/storage.md](docs/storage.md) for
+the hash table and [docs/expiration.md](docs/expiration.md) for key expiration.
 
 ## License
 
