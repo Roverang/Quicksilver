@@ -1,3 +1,6 @@
+#include <sys/resource.h>
+
+#include <algorithm>
 #include <charconv>
 #include <csignal>
 #include <cstdio>
@@ -59,6 +62,21 @@ bool parse_arguments(int argc, char** argv, quicksilver::ServerConfig& config) {
     return true;
 }
 
+// Each client needs a descriptor, and the default soft limit is often 1024.
+void raise_descriptor_limit(std::size_t max_clients) {
+    constexpr rlim_t kReserved = 32;  // Listener, epoll, standard streams, etc.
+    const rlim_t needed = max_clients + kReserved;
+    rlimit limit{};
+    if (getrlimit(RLIMIT_NOFILE, &limit) != 0 || limit.rlim_cur >= needed) {
+        return;
+    }
+    limit.rlim_cur = std::min(needed, limit.rlim_max);
+    if (setrlimit(RLIMIT_NOFILE, &limit) != 0 || limit.rlim_cur < needed) {
+        std::fprintf(stderr, "warning: descriptor limit is too low for %zu clients\n",
+                     max_clients);
+    }
+}
+
 bool is_loopback(std::string_view host) {
     return host == "localhost" || host == "::1" || host.substr(0, 4) == "127.";
 }
@@ -87,6 +105,7 @@ int main(int argc, char** argv) {
     }
 
     try {
+        raise_descriptor_limit(config.max_clients);
         quicksilver::Store store;
         quicksilver::Dispatcher dispatcher(store);
         // Static so the signal handlers can never observe a destroyed server.

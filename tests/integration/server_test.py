@@ -196,6 +196,13 @@ class ConcurrencyTest(ServerTestCase):
                 time.sleep(0.02)
         self.fail("slot was not released")
 
+    def test_raises_soft_descriptor_limit(self):
+        self.start("--max-clients", "300", preexec_fn=lambda: resource.setrlimit(
+            resource.RLIMIT_NOFILE, (64, 4096)))
+        clients = [self.client() for _ in range(300)]
+        for c in clients:
+            self.assertEqual(c.call("PING"), "PONG")
+
     def test_recovers_from_file_descriptor_exhaustion(self):
         process = self.start(
             preexec_fn=lambda: resource.setrlimit(resource.RLIMIT_NOFILE, (12, 12)))
