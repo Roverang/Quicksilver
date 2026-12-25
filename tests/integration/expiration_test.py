@@ -36,7 +36,7 @@ class ExpirationTest(ServerTestCase):
         c.call("SET", "k", "v")
         self.assertEqual(c.call("TTL", "k"), -1)
         self.assertEqual(c.call("EXPIRE", "k", 1), 1)
-        self.assertEqual(c.call("TTL", "k"), 1)
+        self.assertIn(c.call("TTL", "k"), (0, 1))  # 0 if this took over half a second.
         c.call("SET", "kept", "v", "PX", 300)
         c.call("SET", "kept", "v")
         time.sleep(1.05)
@@ -49,8 +49,10 @@ class ExpirationTest(ServerTestCase):
         process = self.start(env={**os.environ, "ASAN_OPTIONS": "quarantine_size_mb=1"})
         c = self.client()
         for i in range(100):
-            c.call("SET", i, b"x" * 1_000_000, "PX", 1500)
+            c.call("SET", i, b"x" * 1_000_000)
         self.assertGreater(self.rss_kb(process), 90_000)
+        for i in range(100):
+            self.assertEqual(c.call("EXPIRE", i, 1), 1)
         self.eventually(lambda: self.rss_kb(process) < 40_000, "expired keys were not reclaimed")
 
     def test_waiting_for_deadlines_costs_no_cpu(self):
