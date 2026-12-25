@@ -45,11 +45,11 @@ protected:
         return result;
     }
 
-    // Alternates client reads with writable events until output is exhausted.
+    // Alternates client reads with turns until the connection is idle.
     std::string receive_all() {
         std::string result = receive();
-        while (connection_->wants_write()) {
-            connection_->on_writable();
+        while (connection_->wants_write() || connection_->runnable()) {
+            connection_->wants_write() ? connection_->on_writable() : connection_->resume();
             result += receive();
         }
         return result;
@@ -104,17 +104,39 @@ TEST_F(ConnectionTest, StopsExecutingWhilePeerDoesNotReadThenResumes) {
     EXPECT_TRUE(connection_->wants_read());
 }
 
-TEST_F(ConnectionTest, ResumesWhenOneWriteDrainsAllStalledOutput) {
+TEST_F(ConnectionTest, StaysRunnableWhenOneWriteDrainsAllStalledOutput) {
     // With a high-water mark of one byte every reply stalls execution, and every
-    // flush then empties the buffer. No later event would restart a connection
-    // left stalled at that point.
+    // flush then empties the buffer. No socket event would restart the
+    // connection at that point, so it must report itself runnable.
     int fds[2];
     ASSERT_EQ(::socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, fds), 0);
     peer_ = UniqueFd(fds[1]);
     connection_ = std::make_unique<Connection>(UniqueFd(fds[0]), dispatcher_, ParserLimits{}, 1);
     send(encode({"PING"}) + encode({"PING"}) + encode({"PING"}));
     connection_->on_readable();
-    EXPECT_EQ(receive(), "+PONG\r\n+PONG\r\n+PONG\r\n");
+    EXPECT_EQ(receive(), "+PONG\r\n");
+    EXPECT_TRUE(connection_->runnable());
+    EXPECT_FALSE(connection_->wants_read());
+    EXPECT_EQ(receive_all(), "+PONG\r\n+PONG\r\n");
+    EXPECT_TRUE(connection_->wants_read());
+}
+
+TEST_F(ConnectionTest, OneTurnExecutesABoundedNumberOfRequests) {
+    constexpr int kTurns = 3;
+    constexpr int kRequests = kTurns * Connection::kMaxRequestsPerTurn;
+    std::string wire;
+    for (int i = 0; i < kRequests; ++i) {
+        wire += encode({"SET", std::to_string(i), "v"});
+    }
+    send(wire);
+    connection_->on_readable();
+    for (int turn = 1; turn <= kTurns; ++turn) {
+        receive();
+        ASSERT_EQ(store_.size(), static_cast<std::size_t>(turn * Connection::kMaxRequestsPerTurn));
+        ASSERT_TRUE(connection_->runnable());
+        connection_->resume();
+    }
+    EXPECT_FALSE(connection_->runnable());
     EXPECT_TRUE(connection_->wants_read());
 }
 
@@ -129,9 +151,12 @@ TEST_F(ConnectionTest, StalledRequestsStillRunAfterPeerHalfCloses) {
     connection_->on_readable();
     std::string received;
     while (!connection_->finished()) {
-        ASSERT_TRUE(connection_->wants_read() || connection_->wants_write());
+        ASSERT_TRUE(connection_->wants_read() || connection_->wants_write() ||
+                    connection_->runnable());
         if (connection_->wants_write()) {
             connection_->on_writable();
+        } else if (connection_->runnable()) {
+            connection_->resume();
         } else {
             connection_->on_readable();
         }

@@ -66,6 +66,10 @@ pollfd interest(const Connection& connection) {
 // Errors and hangups are delivered to the I/O handlers, whose system calls then
 // report the precise condition.
 void handle_events(Connection& connection, short revents) {
+    if (revents == 0 && connection.runnable()) {
+        connection.resume();
+        return;
+    }
     if ((revents & (POLLIN | POLLHUP | POLLERR)) != 0 && connection.wants_read()) {
         connection.on_readable();
     }
@@ -139,11 +143,15 @@ bool Server::poll_once() {
     fds.reserve(connections_.size() + 2);
     fds.push_back({stop_event_.get(), POLLIN, 0});
     fds.push_back({accept_paused_ ? -1 : listener_.get(), POLLIN, 0});  // poll skips -1.
+    int timeout_ms = accept_paused_ ? kAcceptRetryMs : -1;
     for (const Connection& connection : connections_) {
         fds.push_back(interest(connection));
+        if (connection.runnable()) {
+            timeout_ms = 0;
+        }
     }
 
-    poll_or_throw(fds, accept_paused_ ? kAcceptRetryMs : -1);
+    poll_or_throw(fds, timeout_ms);
     accept_paused_ = false;
     if (fds[0].revents != 0) {
         return false;

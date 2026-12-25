@@ -25,11 +25,11 @@ Connection::Connection(UniqueFd socket, Dispatcher& dispatcher, ParserLimits lim
       output_high_water_(output_high_water) {}
 
 bool Connection::wants_read() const {
-    return !failed_ && !peer_eof_ && !closing_ && !stalled_ && out_.size() < output_high_water_;
+    return !failed_ && !peer_eof_ && !closing_ && !backlog_ && out_.size() < output_high_water_;
 }
 
 bool Connection::finished() const {
-    return failed_ || ((peer_eof_ || closing_) && !stalled_ && out_.empty());
+    return failed_ || ((peer_eof_ || closing_) && !backlog_ && out_.empty());
 }
 
 void Connection::on_readable() {
@@ -52,25 +52,25 @@ void Connection::on_readable() {
 
 void Connection::on_writable() { advance(); }
 
+void Connection::resume() { advance(); }
+
 void Connection::begin_close() {
     closing_ = true;
-    stalled_ = false;
+    backlog_ = false;
     in_.clear();
 }
 
 void Connection::advance() {
-    do {
-        execute_buffered();
-        flush();
-    } while (!failed_ && stalled_ && out_.size() < output_high_water_);
+    execute_buffered();
+    flush();
 }
 
 void Connection::execute_buffered() {
-    stalled_ = false;
+    backlog_ = false;
     Request request;
-    while (!closing_) {
-        if (out_.size() >= output_high_water_) {
-            stalled_ = true;
+    for (int executed = 0; !closing_; ++executed) {
+        if (executed == kMaxRequestsPerTurn || out_.size() >= output_high_water_) {
+            backlog_ = true;
             return;
         }
         switch (parser_.next(in_, request)) {
@@ -89,11 +89,13 @@ void Connection::execute_buffered() {
 }
 
 void Connection::flush() {
-    while (!out_.empty()) {
-        const std::string_view pending = out_.view();
+    std::size_t budget = kMaxWritePerTurn;
+    while (!out_.empty() && budget > 0) {
+        const std::string_view pending = out_.view().substr(0, budget);
         const ssize_t n = ::send(fd(), pending.data(), pending.size(), MSG_NOSIGNAL);
         if (n >= 0) {
             out_.consume(static_cast<std::size_t>(n));
+            budget -= static_cast<std::size_t>(n);
         } else if (errno != EINTR) {
             failed_ = !would_block(errno);
             return;
