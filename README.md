@@ -4,8 +4,8 @@ An in-memory key-value server in C++17 for Linux that speaks a small subset of
 the Redis protocol (RESP2). It is an independent implementation built to study
 networking, storage and reliability. It is **not** a replacement for Redis.
 
-**Status: Phase 2 of 8.** The TCP server, protocol layer, basic commands and a
-custom hash table with incremental rehashing work. There is no expiration,
+**Status: Phase 3 of 8.** An epoll event loop, the protocol layer, basic commands
+and a custom hash table with incremental rehashing work. There is no expiration,
 eviction or persistence yet.
 
 ## Build and test
