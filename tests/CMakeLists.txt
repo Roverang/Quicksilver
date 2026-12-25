@@ -17,7 +17,8 @@ add_executable(unit_tests
   unit/connection_test.cpp
   unit/dispatcher_test.cpp
   unit/request_parser_test.cpp
-  unit/resp_writer_test.cpp)
+  unit/resp_writer_test.cpp
+  unit/siphash_test.cpp)
 target_link_libraries(unit_tests PRIVATE quicksilver_core GTest::gtest_main)
 target_compile_options(unit_tests PRIVATE -Wall -Wextra)
 gtest_discover_tests(unit_tests TEST_PREFIX "unit.")
