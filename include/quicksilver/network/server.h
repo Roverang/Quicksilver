@@ -3,11 +3,12 @@
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
-#include <list>
 #include <string>
+#include <vector>
 
 #include "quicksilver/commands/dispatcher.h"
-#include "quicksilver/network/connection.h"
+#include "quicksilver/network/client_table.h"
+#include "quicksilver/network/epoll.h"
 #include "quicksilver/network/unique_fd.h"
 
 namespace quicksilver {
@@ -19,7 +20,10 @@ struct ServerConfig {
     std::chrono::milliseconds shutdown_grace{2000};
 };
 
-// Single-threaded TCP server multiplexing clients with poll(2).
+// Single-threaded TCP server multiplexing clients with level-triggered epoll.
+//
+// Each iteration gives one turn to every client with a socket event and to every
+// client with requests left over from its previous turn.
 class Server {
 public:
     // Binds and listens. Throws std::system_error or std::runtime_error.
@@ -35,19 +39,31 @@ public:
     void request_stop() noexcept;
 
 private:
+    using Clock = std::chrono::steady_clock;
+
     void open_listener();
+    // One iteration of the event loop. Returns false once asked to stop.
+    bool run_once();
     void accept_clients();
-    void drain_connections();
-    // Waits for and handles one batch of events. Returns false if stopping.
-    bool poll_once();
+    void pause_accepting();
+    void add_client(UniqueFd socket);
+    void handle_client_event(ClientToken token, std::uint32_t events);
+    void resume_runnable_clients();
+    // Closes the client if it is finished; otherwise updates its epoll interest
+    // and queues it if it is runnable. May destroy `client`.
+    void after_turn(Client& client);
+    void drain_clients();
 
     ServerConfig config_;
     Dispatcher& dispatcher_;
+    Epoll epoll_;
     UniqueFd listener_;
     UniqueFd stop_event_;
     std::uint16_t port_ = 0;
-    std::list<Connection> connections_;
+    ClientTable clients_;
+    std::vector<ClientToken> run_queue_;
     bool accept_paused_ = false;
+    Clock::time_point accept_resume_at_;
 };
 
 }  // namespace quicksilver

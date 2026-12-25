@@ -3,10 +3,11 @@
 #include <netdb.h>
 #include <netinet/in.h>
 #include <netinet/tcp.h>
-#include <poll.h>
+#include <sys/epoll.h>
 #include <sys/eventfd.h>
 #include <sys/socket.h>
 
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -20,7 +21,11 @@ namespace quicksilver {
 
 namespace {
 
-constexpr int kAcceptRetryMs = 100;
+// Below 2^32, so they cannot collide with client tokens.
+constexpr std::uint64_t kListenerToken = 0;
+constexpr std::uint64_t kStopToken = 1;
+
+constexpr std::chrono::milliseconds kAcceptRetryDelay{100};
 // Bounds the time spent accepting before existing clients are served again.
 constexpr int kMaxAcceptsPerEvent = 64;
 
@@ -40,42 +45,21 @@ std::uint16_t bound_port(int fd) {
     return ntohs(reinterpret_cast<const sockaddr_in*>(&address)->sin_port);
 }
 
-// poll() that treats a signal as "no events" rather than an error.
-void poll_or_throw(std::vector<pollfd>& fds, int timeout_ms) {
-    if (::poll(fds.data(), fds.size(), timeout_ms) < 0) {
-        if (errno != EINTR) {
-            throw last_error("poll");
-        }
-        for (pollfd& p : fds) {
-            p.revents = 0;
-        }
-    }
-}
-
-pollfd interest(const Connection& connection) {
-    short events = 0;
+std::uint32_t desired_events(const Connection& connection) {
+    std::uint32_t events = 0;
     if (connection.wants_read()) {
-        events |= POLLIN;
+        events |= EPOLLIN;
     }
     if (connection.wants_write()) {
-        events |= POLLOUT;
+        events |= EPOLLOUT;
     }
-    return {connection.fd(), events, 0};
+    return events;
 }
 
-// Errors and hangups are delivered to the I/O handlers, whose system calls then
-// report the precise condition.
-void handle_events(Connection& connection, short revents) {
-    if (revents == 0 && connection.runnable()) {
-        connection.resume();
-        return;
-    }
-    if ((revents & (POLLIN | POLLHUP | POLLERR)) != 0 && connection.wants_read()) {
-        connection.on_readable();
-    }
-    if ((revents & (POLLOUT | POLLHUP | POLLERR)) != 0 && connection.wants_write()) {
-        connection.on_writable();
-    }
+// Rounded up, so that waiting this long never ends just before `when`.
+int milliseconds_until(std::chrono::steady_clock::time_point when) {
+    const auto left = when - std::chrono::steady_clock::now();
+    return std::max(0, static_cast<int>(std::chrono::ceil<std::chrono::milliseconds>(left).count()));
 }
 
 }  // namespace
@@ -88,6 +72,8 @@ Server::Server(ServerConfig config, Dispatcher& dispatcher)
     }
     open_listener();
     port_ = bound_port(listener_.get());
+    epoll_.add(stop_event_.get(), EPOLLIN, kStopToken);
+    epoll_.add(listener_.get(), EPOLLIN, kListenerToken);
 }
 
 void Server::open_listener() {
@@ -131,42 +117,91 @@ void Server::request_stop() noexcept {
 }
 
 void Server::run() {
-    while (poll_once()) {
+    while (run_once()) {
     }
-    drain_connections();
+    drain_clients();
 }
 
-bool Server::poll_once() {
-    // Rebuilt every iteration: O(clients), as is poll itself. Phase 3's epoll
-    // removes both costs.
-    std::vector<pollfd> fds;
-    fds.reserve(connections_.size() + 2);
-    fds.push_back({stop_event_.get(), POLLIN, 0});
-    fds.push_back({accept_paused_ ? -1 : listener_.get(), POLLIN, 0});  // poll skips -1.
-    int timeout_ms = accept_paused_ ? kAcceptRetryMs : -1;
-    for (const Connection& connection : connections_) {
-        fds.push_back(interest(connection));
-        if (connection.runnable()) {
-            timeout_ms = 0;
+bool Server::run_once() {
+    int timeout_ms = -1;
+    if (!run_queue_.empty()) {
+        timeout_ms = 0;  // There is work to do; only collect what is ready.
+    } else if (accept_paused_) {
+        timeout_ms = milliseconds_until(accept_resume_at_);
+    }
+
+    for (const epoll_event& event : epoll_.wait(timeout_ms)) {
+        if (event.data.u64 == kStopToken) {
+            return false;
+        }
+        if (event.data.u64 == kListenerToken) {
+            accept_clients();
+        } else {
+            handle_client_event(event.data.u64, event.events);
         }
     }
-
-    poll_or_throw(fds, timeout_ms);
-    accept_paused_ = false;
-    if (fds[0].revents != 0) {
-        return false;
-    }
-
-    std::size_t i = 2;
-    for (auto it = connections_.begin(); it != connections_.end(); ++i) {
-        handle_events(*it, fds[i].revents);
-        it = it->finished() ? connections_.erase(it) : std::next(it);
-    }
-    // Last, because it appends to connections_, which must match fds above.
-    if (fds[1].revents != 0) {
-        accept_clients();
+    resume_runnable_clients();
+    if (accept_paused_ && Clock::now() >= accept_resume_at_) {
+        accept_paused_ = false;
+        epoll_.modify(listener_.get(), EPOLLIN, kListenerToken);
     }
     return true;
+}
+
+void Server::handle_client_event(ClientToken token, std::uint32_t events) {
+    Client* client = clients_.find(token);
+    if (client == nullptr) {
+        return;  // Closed since the kernel queued this event.
+    }
+    // Errors and hangups go to an I/O handler, whose system call then reports the
+    // precise condition. Reading comes first and also flushes, so one event is
+    // never worth two turns.
+    Connection& connection = client->connection;
+    constexpr std::uint32_t kTrouble = EPOLLERR | EPOLLHUP;
+    if ((events & (EPOLLIN | kTrouble)) != 0 && connection.wants_read()) {
+        connection.on_readable();
+    } else if ((events & (EPOLLOUT | kTrouble)) != 0 && connection.wants_write()) {
+        connection.on_writable();
+    }
+    after_turn(*client);
+}
+
+void Server::resume_runnable_clients() {
+    // One turn each. Clients that are still runnable afterwards join the next
+    // round, behind whatever epoll reports in the meantime.
+    std::vector<ClientToken> round;
+    round.swap(run_queue_);
+    for (const ClientToken token : round) {
+        if (Client* client = clients_.find(token)) {
+            client->queued = false;
+            if (client->connection.runnable()) {
+                client->connection.resume();
+            }
+            after_turn(*client);
+        }
+    }
+}
+
+void Server::after_turn(Client& client) {
+    if (client.connection.finished()) {
+        clients_.erase(client.token);
+        return;
+    }
+    const std::uint32_t events = desired_events(client.connection);
+    if (events != client.interest) {
+        epoll_.modify(client.connection.fd(), events, client.token);
+        client.interest = events;
+    }
+    if (client.connection.runnable() && !client.queued) {
+        client.queued = true;
+        run_queue_.push_back(client.token);
+    }
+}
+
+void Server::pause_accepting() {
+    accept_paused_ = true;
+    accept_resume_at_ = Clock::now() + kAcceptRetryDelay;
+    epoll_.modify(listener_.get(), 0, kListenerToken);
 }
 
 void Server::accept_clients() {
@@ -177,7 +212,7 @@ void Server::accept_clients() {
                 // The connection stays queued and the listener stays readable;
                 // back off instead of spinning.
                 std::fprintf(stderr, "accept: %s; retrying\n", std::strerror(errno));
-                accept_paused_ = true;
+                pause_accepting();
                 return;
             }
             if (errno == EAGAIN || errno == EWOULDBLOCK) {
@@ -185,7 +220,7 @@ void Server::accept_clients() {
             }
             continue;  // Failure of one incoming connection, e.g. ECONNABORTED.
         }
-        if (connections_.size() >= config_.max_clients) {
+        if (clients_.size() >= config_.max_clients) {
             constexpr char kMessage[] = "-ERR max number of clients reached\r\n";
             [[maybe_unused]] const ssize_t n =
                 ::send(client.get(), kMessage, sizeof kMessage - 1, MSG_NOSIGNAL);
@@ -193,35 +228,36 @@ void Server::accept_clients() {
         }
         const int on = 1;  // Replies are already batched; do not delay them.
         ::setsockopt(client.get(), IPPROTO_TCP, TCP_NODELAY, &on, sizeof on);
-        connections_.emplace_back(std::move(client), dispatcher_);
+        add_client(std::move(client));
     }
 }
 
-void Server::drain_connections() {
-    using Clock = std::chrono::steady_clock;
-    listener_.reset();
+void Server::add_client(UniqueFd socket) {
+    Client& client = clients_.insert(Connection(std::move(socket), dispatcher_));
+    client.interest = EPOLLIN;
+    try {
+        epoll_.add(client.connection.fd(), client.interest, client.token);
+    } catch (const std::system_error& e) {  // E.g. the per-user watch limit.
+        std::fprintf(stderr, "dropping new client: %s\n", e.what());
+        clients_.erase(client.token);
+    }
+}
+
+void Server::drain_clients() {
     const auto deadline = Clock::now() + config_.shutdown_grace;
-    for (Connection& connection : connections_) {
-        connection.begin_close();
+    listener_.reset();
+    epoll_.modify(stop_event_.get(), 0, kStopToken);  // It stays readable.
+    for (const ClientToken token : clients_.tokens()) {
+        Client* client = clients_.find(token);
+        client->connection.begin_close();
+        after_turn(*client);
     }
-    for (;;) {
-        connections_.remove_if([](const Connection& c) { return c.finished(); });
-        const auto left =
-            std::chrono::duration_cast<std::chrono::milliseconds>(deadline - Clock::now());
-        if (connections_.empty() || left.count() <= 0) {
-            break;
-        }
-        std::vector<pollfd> fds;
-        for (const Connection& connection : connections_) {
-            fds.push_back(interest(connection));
-        }
-        poll_or_throw(fds, static_cast<int>(left.count()));
-        std::size_t i = 0;
-        for (Connection& connection : connections_) {
-            handle_events(connection, fds[i++].revents);
+    while (clients_.size() > 0 && Clock::now() < deadline) {
+        for (const epoll_event& event : epoll_.wait(milliseconds_until(deadline))) {
+            handle_client_event(event.data.u64, event.events);
         }
     }
-    connections_.clear();
+    clients_ = ClientTable();
 }
 
 }  // namespace quicksilver
