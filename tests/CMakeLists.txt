@@ -28,9 +28,14 @@ gtest_discover_tests(unit_tests TEST_PREFIX "unit.")
 
 # Each class starts its own servers on kernel-assigned ports, so ctest -j is safe.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
-foreach(suite Protocol Storage Concurrency Lifecycle RedisCli)
+foreach(entry
+    server:Protocol server:Storage server:Concurrency server:Lifecycle server:RedisCli
+    stress:Scale stress:SlowClient stress:Fairness stress:Fuzz)
+  string(REPLACE ":" ";" entry ${entry})
+  list(GET entry 0 file)
+  list(GET entry 1 suite)
   add_test(NAME integration.${suite}
-    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/integration/server_test.py
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/integration/${file}_test.py
             ${suite}Test -v)
   set_tests_properties(integration.${suite} PROPERTIES
     ENVIRONMENT "QUICKSILVER_BIN=$<TARGET_FILE:quicksilver>"
