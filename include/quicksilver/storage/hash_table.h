@@ -6,6 +6,7 @@
 #include <memory>
 #include <string>
 #include <string_view>
+#include <utility>
 
 #include "quicksilver/storage/siphash.h"
 
@@ -29,22 +30,32 @@ public:
 
     static constexpr std::size_t kMinBuckets = 16;  // A power of two.
 
+    // Entries never move in memory: a pointer to one stays valid until that key is
+    // erased or the table is destroyed.
+    struct Entry {
+        Entry* next;         // Used by the table only.
+        std::uint64_t hash;  // Cached: avoids rehashing keys and most comparisons.
+        const std::string key;
+        std::string value;
+    };
+
     // Tests pass their own hash function to force collisions.
     explicit HashTable(HashFunction hash = siphash24);
     ~HashTable();
     HashTable(const HashTable&) = delete;
     HashTable& operator=(const HashTable&) = delete;
 
-    // Returns nullptr if absent. Entries never move in memory, so the pointer
-    // stays valid until that key is erased or the table is destroyed. Not const,
-    // because lookups also advance a rehash.
-    std::string* find(std::string_view key);
+    // Returns nullptr if absent. Not const, because lookups also advance a rehash.
+    Entry* find(std::string_view key);
 
-    // Returns true if the key was inserted, false if its value was replaced.
-    bool insert_or_assign(std::string key, std::string value);
+    // Returns the entry, and true if it was inserted or false if it already
+    // existed and only its value was replaced.
+    std::pair<Entry*, bool> insert_or_assign(std::string key, std::string value);
 
     // Returns whether the key existed.
     bool erase(std::string_view key);
+    // Destroys an entry of this table without hashing its key again.
+    void erase(Entry* entry);
 
     std::size_t size() const { return size_; }
     // Size of the current array, excluding one still being drained.
@@ -52,13 +63,6 @@ public:
     bool rehashing() const { return draining_.count != 0; }
 
 private:
-    struct Entry {
-        Entry* next;
-        std::uint64_t hash;  // Cached: avoids rehashing keys and most comparisons.
-        std::string key;
-        std::string value;
-    };
-
     struct FreeDeleter {
         void operator()(Entry** p) const { std::free(p); }
     };
@@ -80,6 +84,9 @@ private:
     // Returns the pointer that refers to the matching entry (a chain head or
     // some entry's `next`), or nullptr if the key is absent.
     Entry** find_link(std::string_view key, std::uint64_t hash) const;
+
+    // Unlinks and destroys the entry that `link` refers to.
+    void erase_at(Entry** link);
 
     // Per-operation upkeep: continues a rehash, or starts one if needed.
     void maintain();

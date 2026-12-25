@@ -1,5 +1,6 @@
 #include "quicksilver/storage/hash_table.h"
 
+#include <cassert>
 #include <new>
 #include <utility>
 
@@ -68,23 +69,23 @@ HashTable::Entry** HashTable::find_link(std::string_view key, std::uint64_t hash
     return nullptr;
 }
 
-std::string* HashTable::find(std::string_view key) {
+HashTable::Entry* HashTable::find(std::string_view key) {
     maintain();
     Entry** link = find_link(key, hash_(key, seed_));
-    return link == nullptr ? nullptr : &(*link)->value;
+    return link == nullptr ? nullptr : *link;
 }
 
-bool HashTable::insert_or_assign(std::string key, std::string value) {
+std::pair<HashTable::Entry*, bool> HashTable::insert_or_assign(std::string key, std::string value) {
     maintain();
     const std::uint64_t hash = hash_(key, seed_);
     if (Entry** link = find_link(key, hash)) {
         (*link)->value = std::move(value);
-        return false;
+        return {*link, false};
     }
     Entry*& head = current_.head_for(hash);
     head = new Entry{head, hash, std::move(key), std::move(value)};
     ++size_;
-    return true;
+    return {head, true};
 }
 
 bool HashTable::erase(std::string_view key) {
@@ -93,11 +94,32 @@ bool HashTable::erase(std::string_view key) {
     if (link == nullptr) {
         return false;
     }
+    erase_at(link);
+    return true;
+}
+
+void HashTable::erase(Entry* entry) {
+    maintain();
+    for (const Buckets* buckets : {&current_, &draining_}) {
+        if (buckets->count == 0) {
+            continue;
+        }
+        for (Entry** link = &buckets->head_for(entry->hash); *link != nullptr;
+             link = &(*link)->next) {
+            if (*link == entry) {
+                erase_at(link);
+                return;
+            }
+        }
+    }
+    assert(false && "entry does not belong to this table");
+}
+
+void HashTable::erase_at(Entry** link) {
     Entry* entry = *link;
     *link = entry->next;
     delete entry;
     --size_;
-    return true;
 }
 
 void HashTable::maintain() {

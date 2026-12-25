@@ -5,6 +5,7 @@
 #include <random>
 #include <string>
 #include <unordered_map>
+#include <utility>
 
 namespace quicksilver {
 namespace {
@@ -21,17 +22,22 @@ std::uint64_t weak_hash(std::string_view key, const HashSeed& seed) {
 std::string key(int i) { return "key:" + std::to_string(i); }
 std::string value(int i) { return "a value long enough to live on the heap " + std::to_string(i); }
 
+// Returns whether the key was inserted rather than updated.
+bool put(HashTable& table, std::string k, std::string v) {
+    return table.insert_or_assign(std::move(k), std::move(v)).second;
+}
+
 void expect_value(HashTable& table, const std::string& k, const std::string& expected) {
-    const std::string* found = table.find(k);
+    const HashTable::Entry* found = table.find(k);
     ASSERT_NE(found, nullptr) << k;
-    EXPECT_EQ(*found, expected);
+    EXPECT_EQ(found->value, expected);
 }
 
 // Inserts key(0..n-1), stopping right after a rehash from `old_buckets` starts.
 int fill_until_growing_from(HashTable& table, std::size_t old_buckets) {
     int n = 0;
     while (!(table.rehashing() && table.bucket_count() == old_buckets * 2)) {
-        table.insert_or_assign(key(n), value(n));
+        put(table, key(n), value(n));
         ++n;
     }
     return n;
@@ -47,9 +53,9 @@ TEST(HashTable, InsertFindUpdateErase) {
     HashTable table;
     EXPECT_EQ(table.find("k"), nullptr);
     EXPECT_FALSE(table.erase("k"));
-    EXPECT_TRUE(table.insert_or_assign("k", "one"));
+    EXPECT_TRUE(put(table, "k", "one"));
     expect_value(table, "k", "one");
-    EXPECT_FALSE(table.insert_or_assign("k", "two"));
+    EXPECT_FALSE(put(table, "k", "two"));
     expect_value(table, "k", "two");
     EXPECT_EQ(table.size(), 1u);
     EXPECT_TRUE(table.erase("k"));
@@ -61,10 +67,10 @@ TEST(HashTable, InsertFindUpdateErase) {
 TEST(HashTable, UnusualKeysAndValues) {
     HashTable table;
     const std::string huge(1 << 20, 'h');
-    table.insert_or_assign("", "empty key");
-    table.insert_or_assign("\0"s, "nul");
-    table.insert_or_assign("\0\0"s, "");
-    table.insert_or_assign(huge, huge);
+    put(table, "", "empty key");
+    put(table, "\0"s, "nul");
+    put(table, "\0\0"s, "");
+    put(table, huge, huge);
     EXPECT_EQ(table.size(), 4u);
     expect_value(table, "", "empty key");
     expect_value(table, "\0"s, "nul");
@@ -79,7 +85,7 @@ TEST(HashTable, ErasesHeadMiddleAndTailOfOneChain) {
     for (int victim = 0; victim < 5; ++victim) {
         HashTable table(constant_hash);
         for (int i = 0; i < 5; ++i) {
-            table.insert_or_assign(key(i), value(i));
+            put(table, key(i), value(i));
         }
         EXPECT_TRUE(table.erase(key(victim)));
         for (int i = 0; i < 5; ++i) {
@@ -96,7 +102,7 @@ TEST(HashTable, SurvivesEveryKeyColliding) {
     HashTable table(constant_hash);
     constexpr int kCount = 2000;
     for (int i = 0; i < kCount; ++i) {
-        ASSERT_TRUE(table.insert_or_assign(key(i), value(i)));
+        ASSERT_TRUE(put(table, key(i), value(i)));
     }
     for (int i = 0; i < kCount; ++i) {
         expect_value(table, key(i), value(i));
@@ -127,7 +133,7 @@ TEST(HashTable, UpdatesDuringRehashDoNotDuplicateKeys) {
     int updated = 0;
     for (; table.rehashing(); ++updated) {
         ASSERT_LT(updated, n);
-        ASSERT_FALSE(table.insert_or_assign(key(updated), "new"));
+        ASSERT_FALSE(put(table, key(updated), "new"));
     }
     EXPECT_GT(updated, 500);
     EXPECT_EQ(table.size(), static_cast<std::size_t>(n));
@@ -157,7 +163,7 @@ TEST(HashTable, KeyErasedAndReinsertedDuringRehash) {
     fill_until_growing_from(table, 4096);
     for (int i = 0; i < 100; ++i) {
         ASSERT_TRUE(table.erase(key(i)));
-        ASSERT_TRUE(table.insert_or_assign(key(i), "again"));
+        ASSERT_TRUE(put(table, key(i), "again"));
     }
     ASSERT_TRUE(table.rehashing());
     finish_rehash(table);
@@ -179,12 +185,26 @@ TEST(HashTable, RehashWorkIsBoundedEvenForOneLongChain) {
     EXPECT_LE(operations, 1 + 2 * 1025 / 8);
 }
 
-TEST(HashTable, ValuePointersSurviveRehashing) {
+TEST(HashTable, ErasesByEntryPointer) {
+    for (const HashTable::HashFunction hash : {&siphash24, &constant_hash}) {
+        HashTable table(hash);
+        const int n = fill_until_growing_from(table, 512);
+        for (int i = 0; i < n; i += 2) {  // Both during and after the rehash.
+            table.erase(table.find(key(i)));
+        }
+        EXPECT_EQ(table.size(), static_cast<std::size_t>(n / 2));
+        for (int i = 0; i < n; ++i) {
+            ASSERT_EQ(table.find(key(i)) != nullptr, i % 2 == 1);
+        }
+    }
+}
+
+TEST(HashTable, EntryPointersSurviveRehashing) {
     HashTable table;
-    table.insert_or_assign("pinned", "v");
-    const std::string* pinned = table.find("pinned");
+    put(table, "pinned", "v");
+    const HashTable::Entry* pinned = table.find("pinned");
     for (int i = 0; i < 10000; ++i) {
-        table.insert_or_assign(key(i), value(i));
+        put(table, key(i), value(i));
     }
     EXPECT_EQ(table.find("pinned"), pinned);
 }
@@ -193,7 +213,7 @@ TEST(HashTable, ShrinksIncrementallyAfterMassDeletion) {
     HashTable table;
     constexpr int kCount = 50000;
     for (int i = 0; i < kCount; ++i) {
-        table.insert_or_assign(key(i), value(i));
+        put(table, key(i), value(i));
     }
     const std::size_t peak = table.bucket_count();
     for (int i = 100; i < kCount; ++i) {
@@ -222,8 +242,8 @@ TEST(HashTable, DoesNotThrashAroundAResizeThreshold) {
     for (int i = 0; i < 1000; ++i) {
         table.erase(key(n - 1));
         table.erase(key(n - 2));
-        table.insert_or_assign(key(n - 2), "x");
-        table.insert_or_assign(key(n - 1), "x");
+        put(table, key(n - 2), "x");
+        put(table, key(n - 1), "x");
         ASSERT_FALSE(table.rehashing());
     }
     EXPECT_EQ(table.bucket_count(), buckets);
@@ -233,14 +253,14 @@ TEST(HashTable, OneMillionKeysKeepLoadFactorBounded) {
     HashTable table;
     constexpr int kCount = 1000000;
     for (int i = 0; i < kCount; ++i) {
-        ASSERT_TRUE(table.insert_or_assign(key(i), std::to_string(i)));
+        ASSERT_TRUE(put(table, key(i), std::to_string(i)));
         // Holds only if every rehash finishes before the next growth is due.
         ASSERT_LE(table.size(), table.bucket_count() + 1);
     }
     for (int i = 0; i < kCount; ++i) {
-        const std::string* found = table.find(key(i));
+        const HashTable::Entry* found = table.find(key(i));
         ASSERT_NE(found, nullptr);
-        ASSERT_EQ(*found, std::to_string(i));
+        ASSERT_EQ(found->value, std::to_string(i));
     }
     EXPECT_EQ(table.find(key(kCount)), nullptr);
     EXPECT_EQ(table.size(), static_cast<std::size_t>(kCount));
@@ -262,13 +282,13 @@ TEST_P(HashTableRandomized, MatchesModel) {
         const unsigned action = rng() % 10;
         if (action < 2) {
             const auto it = model.find(k);
-            const std::string* found = table.find(k);
+            const HashTable::Entry* found = table.find(k);
             ASSERT_EQ(found != nullptr, it != model.end());
             if (found != nullptr) {
-                ASSERT_EQ(*found, it->second);
+                ASSERT_EQ(found->value, it->second);
             }
         } else if ((action < 9) == growing) {
-            ASSERT_EQ(table.insert_or_assign(k, value(i)),
+            ASSERT_EQ(put(table, k, value(i)),
                       model.insert_or_assign(k, value(i)).second);
         } else {
             ASSERT_EQ(table.erase(k), model.erase(k) == 1);

@@ -4,7 +4,10 @@
 
 namespace quicksilver {
 
-const std::string* Store::get(std::string_view key) { return table_.find(key); }
+const std::string* Store::get(std::string_view key) {
+    const HashTable::Entry* entry = table_.find(key);
+    return entry == nullptr ? nullptr : &entry->value;
+}
 
 void Store::set(std::string key, std::string value) {
     table_.insert_or_assign(std::move(key), std::move(value));
