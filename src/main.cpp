@@ -1,7 +1,6 @@
 #include <sys/resource.h>
 
 #include <algorithm>
-#include <charconv>
 #include <csignal>
 #include <cstdio>
 #include <exception>
@@ -11,6 +10,7 @@
 
 #include "quicksilver/commands/dispatcher.h"
 #include "quicksilver/network/server.h"
+#include "quicksilver/parse_integer.h"
 #include "quicksilver/storage/store.h"
 
 namespace {
@@ -29,9 +29,7 @@ extern "C" void handle_stop_signal(int) { g_server->request_stop(); }
 unsigned long parse_number(std::string_view option, std::string_view text, unsigned long min,
                            unsigned long max) {
     unsigned long value = 0;
-    const char* end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, value);
-    if (result.ec != std::errc() || result.ptr != end || value < min || value > max) {
+    if (!quicksilver::parse_integer(text, value) || value < min || value > max) {
         throw std::invalid_argument("invalid value for " + std::string(option) + ": '" +
                                     std::string(text) + "'");
     }

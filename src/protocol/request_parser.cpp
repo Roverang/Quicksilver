@@ -2,8 +2,9 @@
 
 #include <algorithm>
 #include <cctype>
-#include <charconv>
 #include <utility>
+
+#include "quicksilver/parse_integer.h"
 
 namespace quicksilver {
 
@@ -12,12 +13,6 @@ namespace {
 // Type marker + sign + 19 digits + CRLF fits comfortably; anything longer
 // cannot be a valid length line.
 constexpr std::size_t kMaxHeaderLine = 32;
-
-bool parse_integer(std::string_view text, long long& value) {
-    const char* end = text.data() + text.size();
-    const auto result = std::from_chars(text.data(), end, value);
-    return result.ec == std::errc() && result.ptr == end;
-}
 
 std::string describe_byte(char c) {
     const auto byte = static_cast<unsigned char>(c);
