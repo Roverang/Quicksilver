@@ -37,6 +37,9 @@ public:
         std::uint64_t hash;  // Cached: avoids rehashing keys and most comparisons.
         const std::string key;
         std::string value;
+
+        static constexpr std::size_t kNotInHeap = static_cast<std::size_t>(-1);
+        std::size_t heap_index = kNotInHeap;  // Maintained by ExpirationHeap.
     };
 
     // Tests pass their own hash function to force collisions.

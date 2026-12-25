@@ -18,6 +18,7 @@ add_executable(unit_tests
   unit/connection_test.cpp
   unit/dispatcher_test.cpp
   unit/epoll_test.cpp
+  unit/expiration_heap_test.cpp
   unit/hash_table_test.cpp
   unit/request_parser_test.cpp
   unit/resp_writer_test.cpp
