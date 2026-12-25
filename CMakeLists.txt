@@ -25,6 +25,7 @@ add_library(quicksilver_core STATIC
   src/byte_buffer.cpp
   src/commands/dispatcher.cpp
   src/network/connection.cpp
+  src/network/epoll.cpp
   src/network/server.cpp
   src/protocol/request_parser.cpp
   src/protocol/resp_writer.cpp
