@@ -11,6 +11,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <limits>
 #include <memory>
 #include <stdexcept>
 #include <system_error>
@@ -28,6 +29,9 @@ constexpr std::uint64_t kStopToken = 1;
 constexpr std::chrono::milliseconds kAcceptRetryDelay{100};
 // Bounds the time spent accepting before existing clients are served again.
 constexpr int kMaxAcceptsPerEvent = 64;
+
+// Bounds the delay that a mass expiration adds to each iteration.
+constexpr std::size_t kMaxExpirationsPerIteration = 200;
 
 std::system_error last_error(const std::string& what) {
     return std::system_error(errno, std::generic_category(), what);
@@ -64,8 +68,8 @@ int milliseconds_until(std::chrono::steady_clock::time_point when) {
 
 }  // namespace
 
-Server::Server(ServerConfig config, Dispatcher& dispatcher)
-    : config_(std::move(config)), dispatcher_(dispatcher) {
+Server::Server(ServerConfig config, Dispatcher& dispatcher, Store& store)
+    : config_(std::move(config)), dispatcher_(dispatcher), store_(store) {
     stop_event_ = UniqueFd(::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
     if (!stop_event_) {
         throw last_error("eventfd");
@@ -122,15 +126,24 @@ void Server::run() {
     drain_clients();
 }
 
-bool Server::run_once() {
-    int timeout_ms = -1;
+int Server::wait_timeout_ms() const {
     if (!run_queue_.empty()) {
-        timeout_ms = 0;  // There is work to do; only collect what is ready.
-    } else if (accept_paused_) {
-        timeout_ms = milliseconds_until(accept_resume_at_);
+        return 0;  // There is work to do; only collect what is ready.
     }
+    std::int64_t timeout = std::numeric_limits<int>::max();  // About 25 days.
+    if (accept_paused_) {
+        timeout = milliseconds_until(accept_resume_at_);
+    }
+    if (const auto expiration = store_.ms_until_next_expiration()) {
+        timeout = std::min(timeout, *expiration);
+    } else if (!accept_paused_) {
+        return -1;
+    }
+    return static_cast<int>(timeout);
+}
 
-    for (const epoll_event& event : epoll_.wait(timeout_ms)) {
+bool Server::run_once() {
+    for (const epoll_event& event : epoll_.wait(wait_timeout_ms())) {
         if (event.data.u64 == kStopToken) {
             return false;
         }
@@ -141,6 +154,9 @@ bool Server::run_once() {
         }
     }
     resume_runnable_clients();
+    // If more keys are due, the next wait does not block, so clients and
+    // expiration take turns until all are gone.
+    store_.remove_expired(kMaxExpirationsPerIteration);
     if (accept_paused_ && Clock::now() >= accept_resume_at_) {
         accept_paused_ = false;
         epoll_.modify(listener_.get(), EPOLLIN, kListenerToken);

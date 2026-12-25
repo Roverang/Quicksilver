@@ -32,7 +32,8 @@ gtest_discover_tests(unit_tests TEST_PREFIX "unit.")
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 foreach(entry
     server:Protocol server:Storage server:Concurrency server:Lifecycle server:RedisCli
-    stress:Scale stress:SlowClient stress:Fairness stress:Fuzz)
+    stress:Scale stress:SlowClient stress:Fairness stress:Fuzz
+    expiration:Expiration)
   string(REPLACE ":" ";" entry ${entry})
   list(GET entry 0 file)
   list(GET entry 1 suite)

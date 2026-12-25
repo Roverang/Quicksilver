@@ -107,7 +107,7 @@ int main(int argc, char** argv) {
         quicksilver::Store store;
         quicksilver::Dispatcher dispatcher(store);
         // Static so the signal handlers can never observe a destroyed server.
-        static quicksilver::Server server(config, dispatcher);
+        static quicksilver::Server server(config, dispatcher, store);
         install_signal_handlers(server);
         if (!is_loopback(config.host)) {
             std::fprintf(stderr,

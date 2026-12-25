@@ -10,6 +10,7 @@
 #include "quicksilver/network/client_table.h"
 #include "quicksilver/network/epoll.h"
 #include "quicksilver/network/unique_fd.h"
+#include "quicksilver/storage/store.h"
 
 namespace quicksilver {
 
@@ -23,11 +24,12 @@ struct ServerConfig {
 // Single-threaded TCP server multiplexing clients with level-triggered epoll.
 //
 // Each iteration gives one turn to every client with a socket event and to every
-// client with requests left over from its previous turn.
+// client with requests left over from its previous turn, and then reclaims a
+// bounded number of expired keys.
 class Server {
 public:
     // Binds and listens. Throws std::system_error or std::runtime_error.
-    Server(ServerConfig config, Dispatcher& dispatcher);
+    Server(ServerConfig config, Dispatcher& dispatcher, Store& store);
 
     std::uint16_t port() const { return port_; }
 
@@ -44,6 +46,8 @@ private:
     void open_listener();
     // One iteration of the event loop. Returns false once asked to stop.
     bool run_once();
+    // How long the loop may sleep: -1 for indefinitely, 0 for not at all.
+    int wait_timeout_ms() const;
     void accept_clients();
     void pause_accepting();
     void add_client(UniqueFd socket);
@@ -56,6 +60,7 @@ private:
 
     ServerConfig config_;
     Dispatcher& dispatcher_;
+    Store& store_;
     Epoll epoll_;
     UniqueFd listener_;
     UniqueFd stop_event_;
