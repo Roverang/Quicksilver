@@ -1,0 +1,67 @@
+# Quicksilver
+
+An in-memory key-value server in C++17 for Linux that speaks a small subset of
+the Redis protocol (RESP2). It is an independent implementation built to study
+networking, storage and reliability. It is **not** a replacement for Redis.
+
+**Status: Phase 1 of 8.** The TCP server, protocol layer and basic commands work.
+There is no expiration, eviction or persistence yet, and the keyspace is
+temporarily backed by `std::unordered_map`; a custom hash table is next.
+
+## Build and test
+
+Requires Linux (or WSL), CMake 3.21+, Ninja, a C++17 compiler and Python 3.
+GoogleTest 1.17.0 is downloaded into the build tree if it is not installed.
+
+```sh
+scripts/check.sh            # build and test with sanitizers, then in release mode
+scripts/check.sh release    # one preset: debug, release or asan
+```
+
+Build output goes to `~/build/quicksilver/<preset>`, outside the source tree, so
+that sources can live on a Windows drive without slowing down compilation.
+
+The `redis-cli` tests are skipped unless it is on `PATH` or named by `REDIS_CLI`.
+
+## Run
+
+```sh
+~/build/quicksilver/release/quicksilver --port 6379
+```
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--host ADDR` | `127.0.0.1` | Address to bind |
+| `--port PORT` | `6379` | TCP port; `0` picks a free one |
+| `--max-clients N` | `1000` | Simultaneous connection limit |
+
+There is no authentication or encryption. Keep it on loopback.
+`SIGINT` or `SIGTERM` shuts it down gracefully. All data is lost on exit.
+
+```console
+$ redis-cli SET greeting "hello world"
+OK
+$ redis-cli GET greeting
+"hello world"
+$ redis-cli DEL greeting missing
+(integer) 1
+```
+
+## Commands
+
+| Command | Reply |
+|---|---|
+| `PING [message]` | `PONG`, or the message |
+| `ECHO message` | The message |
+| `SET key value` | `OK`. Options are not supported yet |
+| `GET key` | The value, or null |
+| `DEL key [key ...]` | Number of keys removed |
+
+Keys and values are binary-safe. See [docs/design.md](docs/design.md) for the
+architecture, limits and known limitations.
+
+## License
+
+[MIT](LICENSE). No code is copied from Redis or from the educational references
+([build-your-own.org](https://build-your-own.org/redis/),
+[CodeCrafters](https://github.com/codecrafters-io/build-your-own-redis)).

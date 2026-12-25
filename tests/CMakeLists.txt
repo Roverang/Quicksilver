@@ -1,0 +1,35 @@
+# Use an installed GoogleTest if there is one, otherwise a pinned download.
+find_package(GTest QUIET)
+if(NOT GTest_FOUND)
+  include(FetchContent)
+  set(INSTALL_GTEST OFF CACHE BOOL "" FORCE)
+  set(BUILD_GMOCK OFF CACHE BOOL "" FORCE)
+  FetchContent_Declare(googletest
+    URL https://github.com/google/googletest/archive/refs/tags/v1.17.0.tar.gz
+    URL_HASH SHA256=65fab701d9829d38cb77c14acdc431d2108bfdbf8979e40eb8ae567edf10b27c
+    DOWNLOAD_EXTRACT_TIMESTAMP TRUE)
+  FetchContent_MakeAvailable(googletest)
+endif()
+include(GoogleTest)
+
+add_executable(unit_tests
+  unit/byte_buffer_test.cpp
+  unit/connection_test.cpp
+  unit/dispatcher_test.cpp
+  unit/request_parser_test.cpp
+  unit/resp_writer_test.cpp)
+target_link_libraries(unit_tests PRIVATE quicksilver_core GTest::gtest_main)
+target_compile_options(unit_tests PRIVATE -Wall -Wextra)
+gtest_discover_tests(unit_tests TEST_PREFIX "unit.")
+
+# Each class starts its own servers on kernel-assigned ports, so ctest -j is safe.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+foreach(suite Protocol Concurrency Lifecycle RedisCli)
+  add_test(NAME integration.${suite}
+    COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/integration/server_test.py
+            ${suite}Test -v)
+  set_tests_properties(integration.${suite} PROPERTIES
+    ENVIRONMENT "QUICKSILVER_BIN=$<TARGET_FILE:quicksilver>"
+    SKIP_RETURN_CODE 77
+    TIMEOUT 60)
+endforeach()
