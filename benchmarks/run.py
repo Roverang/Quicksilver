@@ -382,6 +382,30 @@ class Bench:
                 server.stop()
             shutil.rmtree(directory)
 
+    def run_cpu(self):
+        """How the server's CPU time divides into its own code and the kernel's."""
+        def ticks(server):
+            with open(f"/proc/{server.process.pid}/stat") as f:
+                fields = f.read().rsplit(")", 1)[1].split()
+            return int(fields[11]), int(fields[12])
+
+        combinations = [(kind, share, depth) for kind, _ in self.servers([None])
+                        for share in (100, 0) for depth in (1, 100)]
+        for number, (kind, share, depth) in self.rounds(3, combinations):
+            with Server(self, kind) as server:
+                self.fill(server, 100_000)
+                # Long enough for the 10 ms resolution of these counters.
+                options = dict(clients=50, requests=400_000 if depth == 1 else 3_000_000,
+                               get_percent=share, pipeline=depth, keys=100_000)
+                self.load(server, **{**options, "requests": 50_000})
+                user, system = ticks(server)
+                result = self.load(server, **options)
+                user_after, system_after = ticks(server)
+                scale = 1e6 / os.sysconf("SC_CLK_TCK") / options["requests"]
+                self.record(round=number, server=kind, **options, **result,
+                            user_us=(user_after - user) * scale,
+                            system_us=(system_after - system) * scale)
+
     def run_crosscheck(self):
         """The same workloads measured by redis-benchmark, to validate our generator."""
         if not self.options.redis_benchmark:
