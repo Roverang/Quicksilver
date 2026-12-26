@@ -6,13 +6,50 @@
 #include <ctime>
 #include <map>
 #include <random>
+#include <stdexcept>
 #include <string>
+#include <string_view>
 #include <utility>
+#include <vector>
 
 namespace quicksilver {
 namespace {
 
 std::int64_t g_now = 0;
+
+// Records mutations as text, and fails when told to.
+class RecordingListener : public MutationListener {
+public:
+    void on_set(std::string_view key, std::string_view value, std::int64_t ttl_ms) override {
+        record("set " + std::string(key) + " " + std::string(value) + " " +
+               std::to_string(ttl_ms));
+    }
+    void on_expire(std::string_view key, std::int64_t ttl_ms) override {
+        record("expire " + std::string(key) + " " + std::to_string(ttl_ms));
+    }
+    void on_erase(std::string_view key, EraseReason reason) override {
+        const char* names[] = {"command", "expired", "evicted"};
+        record("erase " + std::string(key) + " " + names[static_cast<int>(reason)]);
+    }
+
+    // Returns what was recorded since the last call.
+    std::vector<std::string> take() { return std::exchange(log_, {}); }
+
+    int failures = 0;  // How many of the next calls throw.
+
+private:
+    void record(std::string line) {
+        if (failures > 0) {
+            --failures;
+            throw std::runtime_error("log failure");
+        }
+        log_.push_back(std::move(line));
+    }
+
+    std::vector<std::string> log_;
+};
+
+using Log = std::vector<std::string>;
 
 class StoreTest : public testing::Test {
 protected:
@@ -20,6 +57,7 @@ protected:
 
     bool has(const std::string& key) { return store_.get(key) != nullptr; }
 
+    RecordingListener listener_;
     Store store_{[] { return g_now; }};
 };
 
@@ -200,6 +238,51 @@ TEST_F(StoreTest, MatchesModelWhileGrowingShrinkingAndExpiring) {
     }
     EXPECT_GT(live, 0u);
     EXPECT_EQ(store_.size(), live);
+}
+
+TEST_F(StoreTest, ReportsEveryChangeAndNothingElse) {
+    store_.set_listener(&listener_);
+    store_.set("a", "1");
+    store_.set("b", "2", 50);
+    store_.expire("a", 70);
+    EXPECT_EQ(listener_.take(), (Log{"set a 1 -1", "set b 2 50", "expire a 70"}));
+
+    store_.get("a");
+    store_.ttl_ms("a");
+    store_.erase("missing");
+    store_.expire("missing", 10);
+    store_.remove_expired(10);
+    EXPECT_EQ(listener_.take(), Log{});
+
+    g_now += 60;
+    store_.get("b");  // Even a read can remove a key.
+    EXPECT_EQ(listener_.take(), Log{"erase b expired"});
+    g_now += 60;
+    store_.remove_expired(10);
+    EXPECT_EQ(listener_.take(), Log{"erase a expired"});
+
+    store_.set("c", "3");
+    store_.erase("c");
+    store_.set("d", "4");
+    store_.expire("d", 0);
+    EXPECT_EQ(listener_.take(), (Log{"set c 3 -1", "erase c command", "set d 4 -1",
+                                     "erase d command"}));
+}
+
+TEST_F(StoreTest, ChangeIsNotAppliedIfReportingItFails) {
+    store_.set("k", "old", 100);
+    store_.set_listener(&listener_);
+    const auto expect_failure = [this](auto operation) {
+        listener_.failures = 1;
+        EXPECT_THROW(operation(), std::runtime_error);
+        EXPECT_EQ(*store_.get("k"), "old");
+        EXPECT_EQ(store_.ttl_ms("k"), 100);
+        EXPECT_EQ(store_.size(), 1u);
+    };
+    expect_failure([this] { store_.set("k", "new"); });
+    expect_failure([this] { store_.set("other", "v"); });
+    expect_failure([this] { store_.erase("k"); });
+    expect_failure([this] { store_.expire("k", 5); });
 }
 
 TEST(Clock, AdvancesInMilliseconds) {

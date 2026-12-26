@@ -10,6 +10,7 @@
 #include "quicksilver/clock.h"
 #include "quicksilver/storage/expiration_heap.h"
 #include "quicksilver/storage/hash_table.h"
+#include "quicksilver/storage/mutation_listener.h"
 
 namespace quicksilver {
 
@@ -33,12 +34,16 @@ public:
 
     explicit Store(Clock clock = monotonic_ms) : clock_(clock) {}
 
+    // Reports all further changes to `listener`, which must outlive the store or
+    // be replaced. nullptr stops reporting.
+    void set_listener(MutationListener* listener) { listener_ = listener; }
+
     // Returns nullptr if absent. The pointer is valid until the next call.
     const std::string* get(std::string_view key);
-    // Inserts or overwrites. The key will not expire, even if it had a deadline.
-    void set(std::string key, std::string value);
-    // As above, but expiring after ttl_ms. Requires 0 < ttl_ms <= kMaxTtlMs.
-    void set(std::string key, std::string value, std::int64_t ttl_ms);
+    // Inserts or overwrites. The key expires after ttl_ms, or never if that is
+    // kNoExpiration; any earlier deadline is discarded either way. Requires
+    // 0 < ttl_ms <= kMaxTtlMs or kNoExpiration.
+    void set(std::string key, std::string value, std::int64_t ttl_ms = kNoExpiration);
     // Returns whether the key existed.
     bool erase(std::string_view key);
 
@@ -61,12 +66,16 @@ public:
 private:
     using Entry = HashTable::Entry;
 
-    // Finds a key that has not expired, reclaiming it if it has.
-    Entry* find_live(std::string_view key);
-    // Removes the entry from the heap and the table.
-    void destroy(Entry& entry);
+    // Finds a key that has not expired, reclaiming it if it has. Operations that
+    // need the time themselves pass it as `now`, so that a key cannot expire
+    // halfway through. Otherwise the clock is read only if the key has a deadline.
+    Entry* find_live(std::string_view key, std::optional<std::int64_t> now = std::nullopt);
+    // Reports the removal, then removes the entry from every structure. The only
+    // place that destroys entries.
+    void destroy(Entry& entry, EraseReason reason);
 
     Clock clock_;
+    MutationListener* listener_ = nullptr;
     HashTable table_;
     ExpirationHeap expirations_;  // Refers to entries of table_.
 };
