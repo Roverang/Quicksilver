@@ -98,6 +98,11 @@ class ServerTestCase(unittest.TestCase):
         return len(os.listdir(f"/proc/{process.pid}/fd"))
 
     @staticmethod
+    def is_sanitized(process):
+        with open(f"/proc/{process.pid}/maps") as maps:
+            return "libasan" in maps.read()
+
+    @staticmethod
     def rss_kb(process):
         with open(f"/proc/{process.pid}/status") as status:
             return int(re.search(r"VmRSS:\s+(\d+)", status.read()).group(1))
