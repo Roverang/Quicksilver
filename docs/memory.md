@@ -75,25 +75,21 @@ neighboring entries that are often not in the CPU cache.
 `Store::destroy` is the only function that destroys an entry. It removes the entry
 from the list and the heap first, so neither can be left with a dangling pointer.
 
-## Preparing for the write-ahead log
+## Eviction and the write-ahead log
 
 `Store` reports each change to a `MutationListener` immediately before applying it.
-The log in Phase 6 will be such a listener.
+The [write-ahead log](persistence.md) is such a listener.
 
 - **Evictions and expirations are reported as removals.** They depend on access
   order and time, which recovery cannot reconstruct, so they must be logged
   explicitly. Replaying the reports in order reproduces the keyspace; the randomized
   tests check this.
-- **Order.** The evictions for a write are reported before the write, so every
-  prefix of the log is a state that respected the limit.
-- **Failure.** If the listener throws, that change is not applied. Changes reported
-  before it, such as some evictions, remain both logged and applied.
-- **One command can cause several records**, and a read can cause one by finding an
-  expired key. A durable reply has to wait for all of them.
-- **Deadlines** are reported as durations; see [expiration.md](expiration.md).
-- Reads are not reported. After recovery the order of use will be that of the last
-  write to each key.
-- If the server restarts with a lower limit, recovery has to evict, and log it.
+- **Order.** The evictions for a write are reported before the write. The log stores
+  both as one operation, so a crash cannot separate them.
+- **A read can cause a record** by finding an expired key.
+- **Reads themselves are not reported.** After recovery the order of use is that of
+  the last write to each key.
+- If the server restarts with a lower limit, it evicts on startup and logs that.
 
 ## Limitations
 

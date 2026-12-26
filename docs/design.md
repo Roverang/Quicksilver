@@ -19,12 +19,13 @@
 | `Connection` | One socket, its buffers, backpressure | `epoll` |
 | `RequestParser` | Bytes to requests, size limits | Sockets, commands |
 | `Dispatcher` | Command lookup, arity, execution | Sockets |
-| `Store` | The keyspace, expiration and eviction, on top of `HashTable`, `ExpirationHeap` and `LruList` | Everything above |
+| `Store` | The keyspace, expiration and eviction, on top of `HashTable`, `ExpirationHeap` and `LruList` | Everything above and the log |
+| `Wal` | Logs changes that `Store` reports through `MutationListener`, and replays them | Sockets, commands |
 
 The hash table is described in [storage.md](storage.md), expiration in
 [expiration.md](expiration.md). `Server` also calls `Store` directly to reclaim
 expired keys between client turns. Memory accounting and eviction are described in
-[memory.md](memory.md).
+[memory.md](memory.md), the write-ahead log in [persistence.md](persistence.md).
 
 ## Decisions
 
@@ -49,6 +50,10 @@ backlog turn. A turn reads at most 64 KiB, executes at most 256 requests, stops
 executing at 1 MiB of unsent replies and writes at most 1 MiB. Requests left in a
 user-space buffer produce no socket events, so such clients wait in a run queue and
 the loop does not sleep until it is empty.
+
+**Replies are sent last.** An iteration first executes the requests of all ready
+clients and only then sends their replies. In between, the write-ahead log is
+committed once for all of them.
 
 **Stale events.** The kernel reuses descriptor numbers at once, so an event or queue
 entry naming only a descriptor could reach the wrong client. Each client has a
@@ -82,7 +87,7 @@ the `PING_INLINE` test of `redis-benchmark`, do not work.
 
 **Shutdown.** The signal handler only writes to an eventfd, which is
 async-signal-safe. The loop then closes the listener, stops executing requests,
-flushes existing replies for up to 2 seconds and exits. Received requests that
+commits the log, flushes existing replies for up to 2 seconds and exits. Received requests that
 have not been executed are dropped without a reply.
 
 **Descriptor exhaustion.** If `accept` fails with `EMFILE` the listener remains

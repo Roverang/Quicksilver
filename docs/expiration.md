@@ -74,16 +74,10 @@ changes to the system date, so a clock correction cannot expire or prolong keys.
 differs in counting time spent suspended, so a key does not outlive its TTL because
 a laptop was asleep.
 
-Its values count from boot and mean nothing in another boot. Phase 6 must therefore:
-
-- never write a `Store` deadline to disk;
-- log the absolute wall-clock deadline (Unix milliseconds), computed when the
-  command runs. Logging the relative TTL would restart it at every recovery;
-- on recovery, convert back using the remaining wall-clock time, and treat keys
-  whose deadline has passed as deleted;
-- accept that wall-clock changes while the server is down shift deadlines by the
-  same amount. Logging reclaimed keys as deletions would keep a clock set backwards
-  from reviving them.
+Its values count from boot and mean nothing in another boot. The write-ahead log
+therefore stores the wall-clock deadline instead, in Unix milliseconds, computed when
+the command runs. Logging the relative TTL would restart it at every recovery. See
+[persistence.md](persistence.md#expiration).
 
 ## Limitations
 
