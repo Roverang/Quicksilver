@@ -79,7 +79,9 @@ std::pair<HashTable::Entry*, bool> HashTable::insert_or_assign(std::string key, 
     maintain();
     const std::uint64_t hash = hash_(key, seed_);
     if (Entry** link = find_link(key, hash)) {
-        (*link)->value = std::move(value);
+        // Not a move assignment: that would keep the old buffer if the new value is
+        // short enough to be stored inline. `value` takes it away instead.
+        (*link)->value.swap(value);
         return {*link, false};
     }
     Entry*& head = current_.head_for(hash);

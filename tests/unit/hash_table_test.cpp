@@ -64,6 +64,13 @@ TEST(HashTable, InsertFindUpdateErase) {
     EXPECT_EQ(table.size(), 0u);
 }
 
+TEST(HashTable, OverwritingWithAShortValueFreesTheOldBuffer) {
+    HashTable table;
+    put(table, "k", std::string(1 << 20, 'x'));
+    put(table, "k", "short");
+    EXPECT_LT(table.find("k")->value.capacity(), 100u);
+}
+
 TEST(HashTable, UnusualKeysAndValues) {
     HashTable table;
     const std::string huge(1 << 20, 'h');
