@@ -20,6 +20,7 @@ add_executable(unit_tests
   unit/epoll_test.cpp
   unit/expiration_heap_test.cpp
   unit/hash_table_test.cpp
+  unit/lru_list_test.cpp
   unit/request_parser_test.cpp
   unit/resp_writer_test.cpp
   unit/siphash_test.cpp

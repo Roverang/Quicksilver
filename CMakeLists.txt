@@ -33,6 +33,7 @@ add_library(quicksilver_core STATIC
   src/protocol/resp_writer.cpp
   src/storage/expiration_heap.cpp
   src/storage/hash_table.cpp
+  src/storage/lru_list.cpp
   src/storage/siphash.cpp
   src/storage/store.cpp)
 target_include_directories(quicksilver_core PUBLIC include)

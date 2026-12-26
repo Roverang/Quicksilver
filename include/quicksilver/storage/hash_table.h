@@ -40,6 +40,8 @@ public:
 
         static constexpr std::size_t kNotInHeap = static_cast<std::size_t>(-1);
         std::size_t heap_index = kNotInHeap;  // Maintained by ExpirationHeap.
+        Entry* newer = nullptr;               // Maintained by LruList.
+        Entry* older = nullptr;               // Maintained by LruList.
     };
 
     // Tests pass their own hash function to force collisions.
