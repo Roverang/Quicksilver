@@ -11,11 +11,15 @@ namespace quicksilver {
 
 // One client: a non-blocking socket, its buffers and its parser.
 //
-// The event loop waits for wants_read()/wants_write(), calls the matching
-// handler, and destroys the connection once finished(). Each handler call is one
-// "turn" with bounded work, so a busy client cannot starve the others. A turn may
-// leave complete requests in the input buffer, for which the socket will never
-// report readiness; the loop must call resume() while runnable().
+// Executing requests and sending their replies are separate steps, so that the
+// event loop can make changes durable in between. on_readable() and resume()
+// execute requests and only buffer the replies; flush() sends them.
+//
+// The loop waits for wants_read()/wants_write() and destroys the connection once
+// finished(). Every call does a bounded amount of work, so a busy client cannot
+// starve the others. Complete requests may remain in the input buffer, for which
+// the socket will never report readiness; the loop must call resume() while
+// runnable().
 class Connection {
 public:
     // Default high-water mark. While at least this many reply bytes are unsent, the connection neither
@@ -23,9 +27,9 @@ public:
     // replies is throttled by TCP instead of growing server memory.
     static constexpr std::size_t kOutputHighWater = 1024 * 1024;
 
-    // Limits per turn, in addition to one bounded read.
+    // Limits per on_readable() or resume(), and per flush().
     static constexpr int kMaxRequestsPerTurn = 256;
-    static constexpr std::size_t kMaxWritePerTurn = 1024 * 1024;
+    static constexpr std::size_t kMaxWritePerFlush = 1024 * 1024;
 
     // `socket` must be non-blocking.
     Connection(UniqueFd socket, Dispatcher& dispatcher, ParserLimits limits = {},
@@ -37,9 +41,12 @@ public:
     bool runnable() const { return !failed_ && backlog_ && out_.size() < output_high_water_; }
     bool finished() const;
 
+    // Reads once and executes requests.
     void on_readable();
-    void on_writable();
+    // Executes requests that are already buffered.
     void resume();
+    // Sends as many buffered replies as the socket accepts.
+    void flush();
 
     // Stops accepting requests; finished() becomes true once replies are sent.
     void begin_close();
@@ -47,9 +54,6 @@ public:
     std::size_t pending_output() const { return out_.size(); }
 
 private:
-    void advance();
-    void execute_buffered();
-    void flush();
 
     UniqueFd socket_;
     Dispatcher& dispatcher_;

@@ -143,11 +143,11 @@ int Server::wait_timeout_ms() const {
 }
 
 bool Server::run_once() {
+    bool stop = false;
     for (const epoll_event& event : epoll_.wait(wait_timeout_ms())) {
         if (event.data.u64 == kStopToken) {
-            return false;
-        }
-        if (event.data.u64 == kListenerToken) {
+            stop = true;  // Still finish this iteration, so executed requests get replies.
+        } else if (event.data.u64 == kListenerToken) {
             accept_clients();
         } else {
             handle_client_event(event.data.u64, event.events);
@@ -157,11 +157,13 @@ bool Server::run_once() {
     // If more keys are due, the next wait does not block, so clients and
     // expiration take turns until all are gone.
     store_.remove_expired(kMaxExpirationsPerIteration);
+
+    send_replies();
     if (accept_paused_ && Clock::now() >= accept_resume_at_) {
         accept_paused_ = false;
         epoll_.modify(listener_.get(), EPOLLIN, kListenerToken);
     }
-    return true;
+    return !stop;
 }
 
 void Server::handle_client_event(ClientToken token, std::uint32_t events) {
@@ -169,17 +171,12 @@ void Server::handle_client_event(ClientToken token, std::uint32_t events) {
     if (client == nullptr) {
         return;  // Closed since the kernel queued this event.
     }
-    // Errors and hangups go to an I/O handler, whose system call then reports the
-    // precise condition. Reading comes first and also flushes, so one event is
-    // never worth two turns.
-    Connection& connection = client->connection;
-    constexpr std::uint32_t kTrouble = EPOLLERR | EPOLLHUP;
-    if ((events & (EPOLLIN | kTrouble)) != 0 && connection.wants_read()) {
-        connection.on_readable();
-    } else if ((events & (EPOLLOUT | kTrouble)) != 0 && connection.wants_write()) {
-        connection.on_writable();
+    // Errors and hangups are not interpreted here. The read below, or the write in
+    // send_replies(), reports the precise condition.
+    if ((events & (EPOLLIN | EPOLLERR | EPOLLHUP)) != 0 && client->connection.wants_read()) {
+        client->connection.on_readable();
     }
-    after_turn(*client);
+    mark_active(*client);
 }
 
 void Server::resume_runnable_clients() {
@@ -193,12 +190,30 @@ void Server::resume_runnable_clients() {
             if (client->connection.runnable()) {
                 client->connection.resume();
             }
-            after_turn(*client);
+            mark_active(*client);
         }
     }
 }
 
-void Server::after_turn(Client& client) {
+void Server::mark_active(Client& client) {
+    if (!client.active) {
+        client.active = true;
+        active_clients_.push_back(client.token);
+    }
+}
+
+void Server::send_replies() {
+    for (const ClientToken token : active_clients_) {
+        if (Client* client = clients_.find(token)) {
+            client->active = false;
+            flush_and_settle(*client);
+        }
+    }
+    active_clients_.clear();
+}
+
+void Server::flush_and_settle(Client& client) {
+    client.connection.flush();
     if (client.connection.finished()) {
         clients_.erase(client.token);
         return;
@@ -266,11 +281,13 @@ void Server::drain_clients() {
     for (const ClientToken token : clients_.tokens()) {
         Client* client = clients_.find(token);
         client->connection.begin_close();
-        after_turn(*client);
+        flush_and_settle(*client);
     }
     while (clients_.size() > 0 && Clock::now() < deadline) {
         for (const epoll_event& event : epoll_.wait(milliseconds_until(deadline))) {
-            handle_client_event(event.data.u64, event.events);
+            if (Client* client = clients_.find(event.data.u64)) {
+                flush_and_settle(*client);
+            }
         }
     }
     clients_ = ClientTable();

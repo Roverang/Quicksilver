@@ -23,9 +23,9 @@ struct ServerConfig {
 
 // Single-threaded TCP server multiplexing clients with level-triggered epoll.
 //
-// Each iteration gives one turn to every client with a socket event and to every
-// client with requests left over from its previous turn, and then reclaims a
-// bounded number of expired keys.
+// Each iteration has two steps. First, every client with a socket event or with
+// requests left over executes a bounded number of requests, and a bounded number
+// of expired keys is reclaimed. Then the replies are sent.
 class Server {
 public:
     // Binds and listens. Throws std::system_error or std::runtime_error.
@@ -53,9 +53,11 @@ private:
     void add_client(UniqueFd socket);
     void handle_client_event(ClientToken token, std::uint32_t events);
     void resume_runnable_clients();
-    // Closes the client if it is finished; otherwise updates its epoll interest
-    // and queues it if it is runnable. May destroy `client`.
-    void after_turn(Client& client);
+    void mark_active(Client& client);
+    void send_replies();
+    // Sends replies, then closes the client if it is finished; otherwise updates
+    // its epoll interest and queues it if it is runnable. May destroy `client`.
+    void flush_and_settle(Client& client);
     void drain_clients();
 
     ServerConfig config_;
@@ -67,6 +69,7 @@ private:
     std::uint16_t port_ = 0;
     ClientTable clients_;
     std::vector<ClientToken> run_queue_;
+    std::vector<ClientToken> active_clients_;
     bool accept_paused_ = false;
     Clock::time_point accept_resume_at_;
 };

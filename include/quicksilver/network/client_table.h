@@ -26,6 +26,7 @@ struct Client {
     const ClientToken token;
     std::uint32_t interest = 0;  // Events currently registered with epoll.
     bool queued = false;         // Waiting in the server's run queue.
+    bool active = false;         // Had a turn in this iteration of the loop.
 };
 
 // Owns all clients, indexed by descriptor. insert, find and erase are O(1).

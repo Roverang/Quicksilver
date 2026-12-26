@@ -34,6 +34,15 @@ protected:
                   static_cast<ssize_t>(bytes.size()));
     }
 
+    void read_turn() {
+        connection_->on_readable();
+        connection_->flush();
+    }
+    void resume_turn() {
+        connection_->resume();
+        connection_->flush();
+    }
+
     // Reads whatever is available without letting the connection run.
     std::string receive() {
         std::string result;
@@ -49,7 +58,7 @@ protected:
     std::string receive_all() {
         std::string result = receive();
         while (connection_->wants_write() || connection_->runnable()) {
-            connection_->wants_write() ? connection_->on_writable() : connection_->resume();
+            resume_turn();
             result += receive();
         }
         return result;
@@ -64,13 +73,23 @@ protected:
 TEST_F(ConnectionTest, AnswersPipelinedRequestsInOrder) {
     send(encode({"SET", "k", "v"}) + encode({"GET", "k"}) + encode({"DEL", "k"}) +
          encode({"GET", "k"}));
-    connection_->on_readable();
+    read_turn();
     EXPECT_EQ(receive(), "+OK\r\n$1\r\nv\r\n:1\r\n$-1\r\n");
     EXPECT_FALSE(connection_->finished());
 }
 
-TEST_F(ConnectionTest, SpuriousReadinessIsHarmless) {
+TEST_F(ConnectionTest, SendsNothingBeforeFlush) {
+    send(encode({"SET", "k", "v"}));
     connection_->on_readable();
+    EXPECT_EQ(store_.size(), 1u);
+    EXPECT_EQ(receive(), "");
+    EXPECT_TRUE(connection_->wants_write());
+    connection_->flush();
+    EXPECT_EQ(receive(), "+OK\r\n");
+}
+
+TEST_F(ConnectionTest, SpuriousReadinessIsHarmless) {
+    read_turn();
     EXPECT_TRUE(connection_->wants_read());
     EXPECT_FALSE(connection_->finished());
 }
@@ -79,7 +98,7 @@ TEST_F(ConnectionTest, ResumesPartialWrites) {
     const std::string value(500000, 'x');
     store_.set("big", value);
     send(encode({"GET", "big"}));
-    connection_->on_readable();
+    read_turn();
     ASSERT_TRUE(connection_->wants_write()) << "expected the socket buffer to fill";
     EXPECT_EQ(receive_all(), "$500000\r\n" + value + "\r\n");
 }
@@ -92,7 +111,7 @@ TEST_F(ConnectionTest, StopsExecutingWhilePeerDoesNotReadThenResumes) {
         wire += encode({"GET", "big"});
     }
     send(wire);
-    connection_->on_readable();
+    read_turn();
     EXPECT_FALSE(connection_->wants_read());
     EXPECT_LT(connection_->pending_output(), Connection::kOutputHighWater + 300020);
 
@@ -113,7 +132,7 @@ TEST_F(ConnectionTest, StaysRunnableWhenOneWriteDrainsAllStalledOutput) {
     peer_ = UniqueFd(fds[1]);
     connection_ = std::make_unique<Connection>(UniqueFd(fds[0]), dispatcher_, ParserLimits{}, 1);
     send(encode({"PING"}) + encode({"PING"}) + encode({"PING"}));
-    connection_->on_readable();
+    read_turn();
     EXPECT_EQ(receive(), "+PONG\r\n");
     EXPECT_TRUE(connection_->runnable());
     EXPECT_FALSE(connection_->wants_read());
@@ -129,12 +148,12 @@ TEST_F(ConnectionTest, OneTurnExecutesABoundedNumberOfRequests) {
         wire += encode({"SET", std::to_string(i), "v"});
     }
     send(wire);
-    connection_->on_readable();
+    read_turn();
     for (int turn = 1; turn <= kTurns; ++turn) {
         receive();
         ASSERT_EQ(store_.size(), static_cast<std::size_t>(turn * Connection::kMaxRequestsPerTurn));
         ASSERT_TRUE(connection_->runnable());
-        connection_->resume();
+        resume_turn();
     }
     EXPECT_FALSE(connection_->runnable());
     EXPECT_TRUE(connection_->wants_read());
@@ -148,17 +167,15 @@ TEST_F(ConnectionTest, StalledRequestsStillRunAfterPeerHalfCloses) {
     }
     send(wire);
     ASSERT_EQ(::shutdown(peer_.get(), SHUT_WR), 0);
-    connection_->on_readable();
+    read_turn();
     std::string received;
     while (!connection_->finished()) {
         ASSERT_TRUE(connection_->wants_read() || connection_->wants_write() ||
                     connection_->runnable());
-        if (connection_->wants_write()) {
-            connection_->on_writable();
-        } else if (connection_->runnable()) {
-            connection_->resume();
+        if (connection_->wants_write() || connection_->runnable()) {
+            resume_turn();
         } else {
-            connection_->on_readable();
+            read_turn();
         }
         received += receive();
     }
@@ -167,7 +184,7 @@ TEST_F(ConnectionTest, StalledRequestsStillRunAfterPeerHalfCloses) {
 
 TEST_F(ConnectionTest, RepliesToProtocolErrorThenFinishes) {
     send(encode({"PING"}) + "garbage" + encode({"SET", "k", "v"}));
-    connection_->on_readable();
+    read_turn();
     EXPECT_EQ(receive(), "+PONG\r\n-ERR Protocol error: expected '*', got 'g'\r\n");
     EXPECT_TRUE(connection_->finished());
     EXPECT_EQ(store_.size(), 0u);
@@ -176,9 +193,9 @@ TEST_F(ConnectionTest, RepliesToProtocolErrorThenFinishes) {
 TEST_F(ConnectionTest, TruncatedRequestIsNotExecutedOnDisconnect) {
     const std::string wire = encode({"SET", "k", "v"});
     send(wire.substr(0, wire.size() - 1));
-    connection_->on_readable();
+    read_turn();
     peer_.reset();
-    connection_->on_readable();
+    read_turn();
     EXPECT_TRUE(connection_->finished());
     EXPECT_EQ(store_.size(), 0u);
 }
@@ -186,17 +203,17 @@ TEST_F(ConnectionTest, TruncatedRequestIsNotExecutedOnDisconnect) {
 TEST_F(ConnectionTest, FinishesWhenPeerVanishesWithOutputPending) {
     store_.set("big", std::string(500000, 'x'));
     send(encode({"GET", "big"}));
-    connection_->on_readable();
+    read_turn();
     ASSERT_FALSE(connection_->finished());
     peer_.reset();
-    connection_->on_writable();
+    resume_turn();
     EXPECT_TRUE(connection_->finished());
 }
 
 TEST_F(ConnectionTest, BeginCloseFlushesPendingReplies) {
     store_.set("big", std::string(500000, 'x'));
     send(encode({"GET", "big"}));
-    connection_->on_readable();
+    read_turn();
     connection_->begin_close();
     EXPECT_FALSE(connection_->wants_read());
     EXPECT_FALSE(connection_->finished());

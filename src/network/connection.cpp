@@ -47,12 +47,8 @@ void Connection::on_readable() {
         failed_ = !would_block(errno);
         return;
     }
-    advance();
+    resume();
 }
-
-void Connection::on_writable() { advance(); }
-
-void Connection::resume() { advance(); }
 
 void Connection::begin_close() {
     closing_ = true;
@@ -60,12 +56,7 @@ void Connection::begin_close() {
     in_.clear();
 }
 
-void Connection::advance() {
-    execute_buffered();
-    flush();
-}
-
-void Connection::execute_buffered() {
+void Connection::resume() {
     backlog_ = false;
     Request request;
     for (int executed = 0; !closing_; ++executed) {
@@ -89,7 +80,7 @@ void Connection::execute_buffered() {
 }
 
 void Connection::flush() {
-    std::size_t budget = kMaxWritePerTurn;
+    std::size_t budget = kMaxWritePerFlush;
     while (!out_.empty() && budget > 0) {
         const std::string_view pending = out_.view().substr(0, budget);
         const ssize_t n = ::send(fd(), pending.data(), pending.size(), MSG_NOSIGNAL);
