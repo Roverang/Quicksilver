@@ -61,6 +61,21 @@ TEST_F(ExpirationHeapTest, RemovingAnAbsentEntryDoesNothing) {
     EXPECT_FALSE(ExpirationHeap::contains(entry(1)));
 }
 
+TEST_F(ExpirationHeapTest, ReturnsMemoryAfterMassRemoval) {
+    for (int i = 0; i < 10000; ++i) {
+        heap_.set(entry(i), 10000 - i);
+    }
+    const std::size_t peak = heap_.capacity_bytes();
+    EXPECT_GE(peak, 10000 * 16u);
+    for (int i = 0; i < 9900; ++i) {
+        heap_.remove(entry(i));
+    }
+    EXPECT_LT(heap_.capacity_bytes(), peak / 10);
+    const std::vector<std::int64_t> left = drain();
+    EXPECT_EQ(left.size(), 100u);
+    EXPECT_TRUE(std::is_sorted(left.begin(), left.end()));
+}
+
 TEST_F(ExpirationHeapTest, MatchesModelUnderRandomOperations) {
     std::mt19937 rng(99);
     std::map<int, std::int64_t> model;

@@ -1,5 +1,7 @@
 #include "quicksilver/storage/expiration_heap.h"
 
+#include <new>
+
 namespace quicksilver {
 
 void ExpirationHeap::set(Entry& entry, std::int64_t deadline) {
@@ -23,6 +25,24 @@ void ExpirationHeap::remove(Entry& entry) {
     if (hole < nodes_.size()) {  // Otherwise the removed node was the last one.
         place(hole, last);
         restore(hole);
+    }
+    release_spare_capacity();
+}
+
+void ExpirationHeap::release_spare_capacity() {
+    // Halving at a quarter full leaves room both ways, so the copy is paid for by
+    // at least capacity/4 removals before it.
+    constexpr std::size_t kMinCapacity = 64;
+    if (nodes_.capacity() <= kMinCapacity || nodes_.size() > nodes_.capacity() / 4) {
+        return;
+    }
+    try {
+        std::vector<Node> smaller;
+        smaller.reserve(nodes_.capacity() / 2);
+        smaller.assign(nodes_.begin(), nodes_.end());
+        nodes_.swap(smaller);
+    } catch (const std::bad_alloc&) {
+        // Keeping the larger array is harmless.
     }
 }
 

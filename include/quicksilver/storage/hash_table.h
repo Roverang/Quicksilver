@@ -63,6 +63,10 @@ public:
     std::size_t size() const { return size_; }
     // Size of the current array, excluding one still being drained.
     std::size_t bucket_count() const { return current_.count; }
+    // Bytes in bucket arrays, including one still being drained.
+    std::size_t bucket_bytes() const {
+        return (current_.count + draining_.count) * sizeof(Entry*);
+    }
     bool rehashing() const { return draining_.count != 0; }
 
 private:

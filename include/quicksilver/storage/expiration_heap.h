@@ -31,6 +31,8 @@ public:
 
     bool empty() const { return nodes_.empty(); }
     std::size_t size() const { return nodes_.size(); }
+    // Bytes allocated, including spare capacity.
+    std::size_t capacity_bytes() const { return nodes_.capacity() * sizeof(Node); }
     // The entry with the earliest deadline. Requires !empty().
     Entry& top() const { return *nodes_.front().entry; }
 
@@ -44,6 +46,8 @@ private:
     void place(std::size_t index, Node node);
     // Moves the node at `index` up or down to where it belongs.
     void restore(std::size_t index);
+    // Gives back memory after many removals.
+    void release_spare_capacity();
 
     std::vector<Node> nodes_;
 };
