@@ -53,3 +53,11 @@ foreach(entry
     SKIP_RETURN_CODE 77
     TIMEOUT 60)
 endforeach()
+
+# A short run; see docs/persistence.md for longer ones.
+add_test(NAME integration.Crash
+  COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/integration/crash_harness.py
+          --campaigns 16 --cycles 4 --jobs 4)
+set_tests_properties(integration.Crash PROPERTIES
+  ENVIRONMENT "QUICKSILVER_BIN=$<TARGET_FILE:quicksilver>;QUICKSILVER_FAULTS=$<TARGET_FILE:fault_injection>"
+  TIMEOUT 120)
