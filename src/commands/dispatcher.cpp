@@ -8,20 +8,14 @@
 #include <string_view>
 #include <utility>
 
+#include "quicksilver/ascii.h"
+#include "quicksilver/commands/info.h"
 #include "quicksilver/parse_integer.h"
 #include "quicksilver/protocol/resp_writer.h"
 
 namespace quicksilver {
 
 namespace {
-
-char to_lower(char c) { return c >= 'A' && c <= 'Z' ? static_cast<char>(c - 'A' + 'a') : c; }
-
-bool matches(std::string_view input, std::string_view lowercase_name) {
-    return input.size() == lowercase_name.size() &&
-           std::equal(input.begin(), input.end(), lowercase_name.begin(),
-                      [](char a, char b) { return to_lower(a) == b; });
-}
 
 void write_invalid_expire_time(ByteBuffer& out, std::string_view command) {
     resp::write_error(out, "ERR invalid expire time in '" + std::string(command) + "' command");
@@ -78,8 +72,8 @@ void set(Store& store, Request& args, ByteBuffer& out) {
         write_set_result(out, store.set(std::move(args[1]), std::move(args[2])));
         return;
     }
-    const bool seconds = matches(args[3], "ex");
-    if (args.size() != 5 || !(seconds || matches(args[3], "px"))) {
+    const bool seconds = equals_ignoring_case(args[3], "ex");
+    if (args.size() != 5 || !(seconds || equals_ignoring_case(args[3], "px"))) {
         resp::write_error(out, "ERR syntax error");
         return;
     }
@@ -116,6 +110,11 @@ void del(Store& store, Request& args, ByteBuffer& out) {
     resp::write_integer(out, removed);
 }
 
+void info(Store& store, Request& args, ByteBuffer& out) {
+    resp::write_bulk_string(
+        out, format_info(store.stats(), args.size() == 2 ? std::string_view(args[1]) : ""));
+}
+
 constexpr std::size_t kUnlimited = std::numeric_limits<std::size_t>::max();
 
 struct Command {
@@ -133,6 +132,7 @@ constexpr Command kCommands[] = {
     {"echo", 2, 2, echo},
     {"expire", 3, 3, expire},
     {"ttl", 2, 2, ttl},
+    {"info", 1, 2, info},
 };
 
 }  // namespace
@@ -141,7 +141,7 @@ void Dispatcher::execute(Request& request, ByteBuffer& out) {
     assert(!request.empty());
     const auto* command =
         std::find_if(std::begin(kCommands), std::end(kCommands),
-                     [&](const Command& c) { return matches(request[0], c.name); });
+                     [&](const Command& c) { return equals_ignoring_case(request[0], c.name); });
     if (command == std::end(kCommands)) {
         // Truncated: the name is untrusted and may be megabytes long.
         resp::write_error(out, "ERR unknown command '" + request[0].substr(0, 128) + "'");

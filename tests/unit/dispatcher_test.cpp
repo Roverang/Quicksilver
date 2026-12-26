@@ -140,6 +140,35 @@ TEST_F(DispatcherTest, AcceptsVeryLongDurations) {
     EXPECT_EQ(run({"TTL", "k"}), ":1000000000000\r\n");
 }
 
+TEST_F(DispatcherTest, SetBeyondTheMemoryLimitFails) {
+    Store small(1000);
+    Dispatcher dispatcher(small);
+    ByteBuffer out;
+    Request request = {"SET", "k", std::string(1000, 'x'), "EX", "10"};
+    dispatcher.execute(request, out);
+    EXPECT_EQ(out.view(), "-OOM key and value exceed the configured memory limit\r\n");
+}
+
+TEST_F(DispatcherTest, InfoReportsStatistics) {
+    run({"SET", "a", "v"});
+    run({"SET", "b", "v", "PX", "10"});
+    run({"SET", "c", "v", "EX", "10"});
+    g_now += 10;
+    run({"GET", "b"});
+    const std::string all = run({"INFO"});
+    for (const std::string line :
+         {"# Memory", "maxmemory:0", "# Stats", "expired_keys:1", "evicted_keys:0",
+          "rejected_writes:0", "# Keyspace", "db0:keys=2,expires=1"}) {
+        EXPECT_NE(all.find("\n" + line + "\r\n"), std::string::npos) << line << " in\n" << all;
+    }
+    EXPECT_NE(all.find("\nused_memory_dataset:" + std::to_string(2 * Store::memory_cost("a", "v"))),
+              std::string::npos);
+    const std::string stats = run({"INFO", "STATS"});
+    EXPECT_NE(stats.find("# Stats"), std::string::npos);
+    EXPECT_EQ(stats.find("# Memory"), std::string::npos);
+    EXPECT_EQ(run({"INFO", "nonsense"}), "$0\r\n\r\n");
+}
+
 TEST_F(DispatcherTest, UnknownCommand) {
     EXPECT_EQ(run({"NOPE"}), "-ERR unknown command 'NOPE'\r\n");
     EXPECT_EQ(run({""}), "-ERR unknown command ''\r\n");
