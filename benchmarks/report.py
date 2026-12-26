@@ -33,7 +33,7 @@ class Results:
     def __init__(self, directory):
         self.rows = collections.defaultdict(list)
         for name in sorted(os.listdir(directory)):
-            if name.endswith(".jsonl"):
+            if name.endswith(".jsonl") and name != "environment.jsonl":
                 with open(os.path.join(directory, name)) as f:
                     self.rows[name[:-6]] = [json.loads(line) for line in f]
 
@@ -46,6 +46,8 @@ class Results:
 
 
 def number(value):
+    if value < 0.095:
+        return f"{value:.3f}" if value else "0"
     if value >= 100:
         return f"{value:,.0f}"
     return f"{value:.1f}" if value >= 10 else f"{value:.2f}"
@@ -225,6 +227,25 @@ def table_cpu(r):
                      "Server CPU use, % of one core"], rows)
 
 
+def table_checksum(r):
+    rows = []
+    for size in (100, 1024, 16384):
+        where = dict(value_size=size)
+        rows.append([f"{size:,} B", spread(r.values("checksum", "crc32c_us", **where)),
+                     spread(r.values("checksum", "copy_us", **where))])
+    return markdown(["Value", "CRC-32C µs", "Copy µs"], rows)
+
+
+def table_values_cpu(r):
+    rows = []
+    for wal in (None, "never"):
+        for server in NAMES:
+            rows.append([f"{policy_name(wal)}, {NAMES[server]}"] + [
+                spread(r.values("values", "server_cpu_us_per_request", server=server, wal=wal,
+                                get_percent=0, value_size=size)) for size in (16, 1024, 16384)])
+    return markdown(["Persistence, server", "16 B", "1 KiB", "16 KiB"], rows)
+
+
 def table_crosscheck(r):
     rows = []
     for server in NAMES:
@@ -351,7 +372,7 @@ def draw_charts(r):
 
     bar_chart("bench-persistence.svg", "SET throughput by persistence setting",
               "1,000 requests/s; 50 clients, 100-byte values, not pipelined. "
-              "Bars: median of 5 runs; whiskers: full range",
+              "Bars: median of 7 runs; whiskers: full range",
               [(policy_name(w), {s: thousands("main", server=s, wal=w, get_percent=0)
                                  for s in NAMES}) for w in POLICIES])
     line_chart("bench-clients.svg", "SET throughput by number of clients",
@@ -380,7 +401,7 @@ def draw_charts(r):
                    "recovery", "seconds", server=s, shape=shape, operations=n,
                    page_cache="dropped")] for n in (10_000, 100_000, 500_000)} for s in NAMES})
                 for label, shape in (("One key per record", "unique"),
-                                     ("10,000 keys overwritten", "overwrite"))],
+                                     ("1,000 keys overwritten", "overwrite"))],
                "Records (logarithmic)")
 
 
@@ -393,7 +414,8 @@ def main():
         "values": table_values(r), "pipeline": table_pipeline(r), "sync": table_sync(r),
         "probe": table_probe(r), "connections": table_connections(r),
         "memory": table_memory(r), "eviction": table_eviction(r), "stall": table_stall(r),
-        "recovery": table_recovery(r), "cpu": table_cpu(r),
+        "recovery": table_recovery(r), "checksum": table_checksum(r),
+        "values-cpu": table_values_cpu(r), "cpu": table_cpu(r),
         "crosscheck": table_crosscheck(r),
     }
     draw_charts(r)

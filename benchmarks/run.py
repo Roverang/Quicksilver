@@ -147,7 +147,7 @@ class Bench:
         return [(kind, wal) for wal in policies for kind in kinds]
 
     def rounds(self, count, combinations):
-        for number in range(count):
+        for number in range(self.options.rounds or count):
             order = list(combinations)
             self.random.shuffle(order)
             for combination in order:
@@ -221,11 +221,11 @@ class Bench:
         """The initial configuration: 100,000 requests, 50 clients, 100-byte values."""
         combinations = [(kind, wal, share) for kind, wal in self.servers()
                         for share in (100, 90, 10, 0)]
-        for number, (kind, wal, share) in self.rounds(5, combinations):
+        for number, (kind, wal, share) in self.rounds(7, combinations):
             self.workload(number, kind, wal, clients=50, requests=100_000, get_percent=share)
 
     def run_sync(self):
-        for number in range(5):
+        for number in range(self.options.rounds or 5):
             self.probe_disk(number)
 
     def run_clients(self):
@@ -322,14 +322,14 @@ class Bench:
                 if mode != "overwrite":
                     options.update(sequential=1, first_key=2 * keys)
                 result = self.load(server, **options)
-                self.record(round=number, server=kind, mode=mode, limit=limit, **options, **result,
+                self.record(round=number, server=kind, mode=mode, limit=limit, **{**options, **result},
                             server_cpu_us_per_request=(server.usage()[0] - cpu) / 1000 / requests,
                             evicted=int(server.info()["evicted_keys"]) - evicted)
         self.run_eviction_stall()
 
     def run_eviction_stall(self):
         """One large write into a store full of tiny keys."""
-        for number in range(5):
+        for number in range(self.options.rounds or 5):
             for size in (1 << 20, 4 << 20, 16 << 20):
                 with Server(self, "quicksilver", max_memory="32mb") as server:
                     self.fill(server, 350_000, value_size=8)
@@ -348,14 +348,14 @@ class Bench:
 
     def run_recovery(self):
         """Restart after logs of different length. `unique` logs create one key per
-        record; `overwrite` logs rewrite 10,000 keys, so most records are obsolete."""
+        record; `overwrite` logs rewrite 1,000 keys, so most records are obsolete."""
         combinations = [(kind, shape, operations) for kind, _ in self.servers([None])
                         for shape in ("unique", "overwrite")
                         for operations in (10_000, 100_000, 500_000)]
         for number, (kind, shape, operations) in self.rounds(5, combinations):
             directory = self.new_directory()
             server = Server(self, kind, "never", directory=directory)
-            keys = operations if shape == "unique" else 10_000
+            keys = operations if shape == "unique" else 1_000
             if shape == "unique":
                 self.fill(server, operations)
             else:
@@ -402,9 +402,16 @@ class Bench:
                 result = self.load(server, **options)
                 user_after, system_after = ticks(server)
                 scale = 1e6 / os.sysconf("SC_CLK_TCK") / options["requests"]
-                self.record(round=number, server=kind, **options, **result,
+                self.record(round=number, server=kind, **{**options, **result},
                             user_us=(user_after - user) * scale,
                             system_us=(system_after - system) * scale)
+
+    def run_checksum(self):
+        for number in range(self.options.rounds or 5):
+            run = subprocess.run([os.path.join(self.options.build, "benchmarks", "crc32c_bench")],
+                                 capture_output=True, text=True, check=True)
+            for line in run.stdout.splitlines():
+                self.record(round=number, **json.loads(line))
 
     def run_crosscheck(self):
         """The same workloads measured by redis-benchmark, to validate our generator."""
@@ -483,6 +490,7 @@ def main():
     parser.add_argument("--commit", default="unknown", help="recorded with the results")
     parser.add_argument("--host-note", default="", help="recorded with the results")
     parser.add_argument("--seed", type=int, default=1)
+    parser.add_argument("--rounds", type=int, help="override, e.g. 1 for a trial run")
     options = parser.parse_args()
     options.quicksilver = os.path.join(options.build, "quicksilver")
     options.loadgen = os.path.join(options.build, "benchmarks", "loadgen")
@@ -491,9 +499,8 @@ def main():
     if re.match(r"(9p|drvfs|tmpfs|nfs|fuse)", environment["filesystem"]):
         sys.exit(f"error: {options.data} is not on a native filesystem")
     bench = Bench(options)
-    with open(os.path.join(options.output, "environment.json"), "w") as f:
-        json.dump(environment, f, indent=2)
-        f.write("\n")
+    with open(os.path.join(options.output, "environment.jsonl"), "a") as f:
+        f.write(json.dumps({"experiments": options.experiments, **environment}) + "\n")
     try:
         for name in options.experiments:
             bench.experiment = name
