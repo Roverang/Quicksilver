@@ -32,12 +32,16 @@ target_link_libraries(unit_tests PRIVATE quicksilver_core GTest::gtest_main)
 target_compile_options(unit_tests PRIVATE -Wall -Wextra)
 gtest_discover_tests(unit_tests TEST_PREFIX "unit.")
 
+# Loaded into the server by the persistence tests to simulate disk faults.
+add_library(fault_injection SHARED integration/fault_injection.cpp)
+target_compile_options(fault_injection PRIVATE -Wall -Wextra -fno-sanitize=all)
+
 # Each class starts its own servers on kernel-assigned ports, so ctest -j is safe.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
 foreach(entry
     server:Protocol server:Storage server:Concurrency server:Lifecycle server:RedisCli
     stress:Scale stress:SlowClient stress:Fairness stress:Fuzz
-    expiration:Expiration memory:Memory)
+    expiration:Expiration memory:Memory persistence:Persistence)
   string(REPLACE ":" ";" entry ${entry})
   list(GET entry 0 file)
   list(GET entry 1 suite)
@@ -45,7 +49,7 @@ foreach(entry
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/integration/${file}_test.py
             ${suite}Test -v)
   set_tests_properties(integration.${suite} PROPERTIES
-    ENVIRONMENT "QUICKSILVER_BIN=$<TARGET_FILE:quicksilver>"
+    ENVIRONMENT "QUICKSILVER_BIN=$<TARGET_FILE:quicksilver>;QUICKSILVER_FAULTS=$<TARGET_FILE:fault_injection>"
     SKIP_RETURN_CODE 77
     TIMEOUT 60)
 endforeach()

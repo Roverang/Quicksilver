@@ -10,6 +10,7 @@
 #include "quicksilver/network/client_table.h"
 #include "quicksilver/network/epoll.h"
 #include "quicksilver/network/unique_fd.h"
+#include "quicksilver/persistence/wal.h"
 #include "quicksilver/storage/store.h"
 
 namespace quicksilver {
@@ -25,16 +26,21 @@ struct ServerConfig {
 //
 // Each iteration has two steps. First, every client with a socket event or with
 // requests left over executes a bounded number of requests, and a bounded number
-// of expired keys is reclaimed. Then the replies are sent.
+// of expired keys is reclaimed. Then the write-ahead log is committed once for all
+// of them, and only after that are the replies sent.
 class Server {
 public:
-    // Binds and listens. Throws std::system_error or std::runtime_error.
-    Server(ServerConfig config, Dispatcher& dispatcher, Store& store);
+    // Binds and listens. Throws std::system_error or std::runtime_error. `wal` may be
+    // nullptr to run without persistence.
+    Server(ServerConfig config, Dispatcher& dispatcher, Store& store, Wal* wal = nullptr);
 
     std::uint16_t port() const { return port_; }
 
     // Serves until request_stop(), then flushes pending replies for at most
     // shutdown_grace and closes every connection.
+    //
+    // Throws if the log fails. Replies that depend on it are then never sent, and
+    // the process must exit, because the store is ahead of the log.
     void run();
 
     // Async-signal-safe and thread-safe.
@@ -46,7 +52,7 @@ private:
     void open_listener();
     // One iteration of the event loop. Returns false once asked to stop.
     bool run_once();
-    // How long the loop may sleep: -1 for indefinitely, 0 for not at all.
+    // How long the loop may sleep.
     int wait_timeout_ms() const;
     void accept_clients();
     void pause_accepting();
@@ -63,6 +69,7 @@ private:
     ServerConfig config_;
     Dispatcher& dispatcher_;
     Store& store_;
+    Wal* wal_;
     Epoll epoll_;
     UniqueFd listener_;
     UniqueFd stop_event_;

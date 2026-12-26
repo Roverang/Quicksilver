@@ -260,7 +260,7 @@ class LifecycleTest(ServerTestCase):
         for args in (["--port", "65536"], ["--port", "12x"], ["--port"], ["--max-clients", "0"],
                      ["--max-memory", "10tb"], ["--max-memory", "-1"], ["--max-memory", "mb"],
                      ["--max-memory", "99999999999999gb"],
-                     ["--bogus"]):
+                     ["--wal-sync", "sometimes"], ["--bogus"]):
             with self.subTest(args=args):
                 result = subprocess.run([BINARY, *args], capture_output=True, timeout=10)
                 self.assertEqual(result.returncode, 2)

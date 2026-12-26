@@ -68,8 +68,8 @@ int milliseconds_until(std::chrono::steady_clock::time_point when) {
 
 }  // namespace
 
-Server::Server(ServerConfig config, Dispatcher& dispatcher, Store& store)
-    : config_(std::move(config)), dispatcher_(dispatcher), store_(store) {
+Server::Server(ServerConfig config, Dispatcher& dispatcher, Store& store, Wal* wal)
+    : config_(std::move(config)), dispatcher_(dispatcher), store_(store), wal_(wal) {
     stop_event_ = UniqueFd(::eventfd(0, EFD_NONBLOCK | EFD_CLOEXEC));
     if (!stop_event_) {
         throw last_error("eventfd");
@@ -130,14 +130,16 @@ int Server::wait_timeout_ms() const {
     if (!run_queue_.empty()) {
         return 0;  // There is work to do; only collect what is ready.
     }
-    std::int64_t timeout = std::numeric_limits<int>::max();  // About 25 days.
+    // With nothing to wait for, waking up every 25 days is harmless.
+    std::int64_t timeout = std::numeric_limits<int>::max();
     if (accept_paused_) {
         timeout = milliseconds_until(accept_resume_at_);
     }
     if (const auto expiration = store_.ms_until_next_expiration()) {
         timeout = std::min(timeout, *expiration);
-    } else if (!accept_paused_) {
-        return -1;
+    }
+    if (const auto sync = wal_ != nullptr ? wal_->ms_until_sync() : std::nullopt) {
+        timeout = std::min(timeout, *sync);
     }
     return static_cast<int>(timeout);
 }
@@ -158,6 +160,9 @@ bool Server::run_once() {
     // expiration take turns until all are gone.
     store_.remove_expired(kMaxExpirationsPerIteration);
 
+    if (wal_ != nullptr) {
+        wal_->commit();
+    }
     send_replies();
     if (accept_paused_ && Clock::now() >= accept_resume_at_) {
         accept_paused_ = false;

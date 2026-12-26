@@ -12,6 +12,14 @@ import time
 import unittest
 
 BINARY = os.environ["QUICKSILVER_BIN"]
+FAULT_LIBRARY = os.environ.get("QUICKSILVER_FAULTS")
+
+
+def fault_environment(**faults):
+    """Environment for a server with injected faults; see fault_injection.cpp."""
+    return {**os.environ, "LD_PRELOAD": FAULT_LIBRARY,
+            "ASAN_OPTIONS": "verify_asan_link_order=0",
+            **{f"QS_{name.upper()}": str(value) for name, value in faults.items()}}
 
 
 def encode(*args):
@@ -69,6 +77,7 @@ class ServerTestCase(unittest.TestCase):
     def start(self, *args, **popen_args):
         process = subprocess.Popen([BINARY, "--port", "0", *args], stdout=subprocess.PIPE,
                                    stderr=subprocess.PIPE, text=True, **popen_args)
+        process.expected_exit = 0
         self.addCleanup(self.stop, process)
         match = re.fullmatch(r"quicksilver listening on .*:(\d+)\n", process.stdout.readline())
         self.assertIsNotNone(match, "server did not start")
@@ -76,7 +85,12 @@ class ServerTestCase(unittest.TestCase):
         return process
 
     def stop(self, process):
-        """Stops the server if needed. Any crash or sanitizer report fails the test."""
+        """Stops the server if needed and returns its standard error output.
+
+        Any unexpected exit, including a sanitizer report, fails the test.
+        """
+        if process.stderr.closed:
+            return ""  # Already stopped by the test itself.
         if process.poll() is None:
             process.send_signal(signal.SIGTERM)
         try:
@@ -85,7 +99,14 @@ class ServerTestCase(unittest.TestCase):
             process.kill()
             process.communicate()
             self.fail("server did not stop")
-        self.assertEqual(process.returncode, 0, stderr)
+        self.assertEqual(process.returncode, process.expected_exit, stderr)
+        return stderr
+
+    def kill(self, process):
+        """Terminates the server without giving it a chance to do anything."""
+        process.expected_exit = -signal.SIGKILL
+        process.kill()
+        process.communicate()
 
     @staticmethod
     def cpu_seconds(process):
