@@ -80,12 +80,28 @@ public:
     // Remaining time to live, kNoExpiration or kNoKey. Not a use of the key.
     std::int64_t ttl_ms(std::string_view key);
 
+    // Ends the logical operation that the changes since the last call belong to.
+    // Must be called after every command.
+    void finish_operation();
+
     // Reclaims up to `limit` expired keys, earliest deadline first, and returns
-    // how many were reclaimed.
+    // how many were reclaimed. Each is an operation of its own.
     std::size_t remove_expired(std::size_t limit);
     // Time until the earliest deadline: 0 if it has passed, nullopt if no key has
     // one.
     std::optional<std::int64_t> ms_until_next_expiration() const;
+
+    // Recovery. These apply logged changes exactly as recorded: nothing is reported,
+    // evicted, or reclaimed because its deadline has passed. A key may be restored
+    // with a past deadline, since a later record may extend it; if none does, it is
+    // invisible to clients as usual. Deadlines are in terms of this store's clock.
+    void restore_set(std::string key, std::string value, std::optional<std::int64_t> deadline);
+    // These return false if the key does not exist.
+    bool restore_expire(std::string_view key, std::int64_t deadline);
+    bool restore_erase(std::string_view key);
+    // Removes keys until the limit is respected, which it may not be if it was
+    // lowered since the log was written. Each removal is reported as an operation.
+    void enforce_limit();
 
     // Includes expired keys that have not been reclaimed yet.
     std::size_t size() const { return table_.size(); }
@@ -98,9 +114,15 @@ private:
     // need the time themselves pass it as `now`, so that a key cannot expire
     // halfway through. Otherwise the clock is read only if the key has a deadline.
     Entry* find_live(std::string_view key, std::optional<std::int64_t> now = std::nullopt);
-    // Reports the removal, then removes the entry from every structure. The only
-    // place that destroys entries.
+    // Reports and counts the removal, then discards the entry.
     void destroy(Entry& entry, EraseReason reason);
+    // Unlinks the entry from every structure and destroys it.
+    void discard(Entry& entry);
+    // Inserts or overwrites and updates the accounting and the LRU list.
+    Entry& store_value(Entry* existing, std::string key, std::string value);
+    // Removes the key that should go first: one whose deadline has passed, or else
+    // the least recently used one.
+    void remove_one(std::int64_t now);
     // Removes keys until `target` can be given the cost `new_cost` within the
     // limit. `target` is nullptr for a new key; otherwise it must be the most
     // recently used entry and is never removed. Requires new_cost <= max_memory_.

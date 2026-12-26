@@ -2,6 +2,7 @@
 
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <random>
 #include <stdexcept>
 #include <string>
@@ -61,6 +62,8 @@ public:
 
     // Reads are not reported, so tests record them here.
     void use(const std::string& key) { items.at(key).last_use = ++uses_; }
+
+    void on_operation_end() override {}
 
     static bool is_expired(const Item& item) {
         return item.deadline != Store::kNoExpiration && item.deadline <= g_now;
@@ -268,6 +271,24 @@ TEST(Eviction, WorksDuringIncrementalRehashing) {
     for (int i = 0; i < 6000; ++i) {
         ASSERT_EQ(store.get(std::to_string(i)) != nullptr, i >= 1900);
     }
+}
+
+TEST_F(EvictionTest, RestoringIgnoresTheLimitUntilItIsEnforced) {
+    store_.set_listener(nullptr);
+    for (int i = 0; i < 15; ++i) {
+        store_.restore_set(std::to_string(i), "v",
+                           i == 14 ? std::optional<std::int64_t>(g_now - 1) : std::nullopt);
+        replica_.items.emplace(std::to_string(i),
+                               Replica::Item{"v", i == 14 ? g_now - 1 : Store::kNoExpiration, 0});
+    }
+    store_.restore_set("0", "v", std::nullopt);
+    replica_.use("0");
+    EXPECT_EQ(store_.size(), 15u);
+    store_.set_listener(&replica_);
+    store_.enforce_limit();
+    EXPECT_EQ(store_.stats().expired, 1u);
+    EXPECT_EQ(replica_.evicted, (Keys{"1", "2", "3", "4"}));
+    check_consistency();
 }
 
 TEST(Eviction, UnlimitedStoreNeverEvicts) {

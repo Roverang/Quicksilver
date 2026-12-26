@@ -153,6 +153,7 @@ void Dispatcher::execute(Request& request, ByteBuffer& out) {
         return;
     }
     command->handler(store_, request, out);
+    store_.finish_operation();
 }
 
 }  // namespace quicksilver

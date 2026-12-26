@@ -19,6 +19,11 @@ enum class EraseReason {
 // command mentions. If a function throws, that change does not happen, while the
 // changes reported before it remain in effect.
 //
+// Changes form logical operations, each ended by on_operation_end(). An operation
+// is one client command together with the evictions and expirations it caused, or
+// one key reclaimed in the background. Recovery must restore all changes of an
+// operation or none.
+//
 // Arguments are only valid during the call. Implementations must not call back
 // into the Store.
 class MutationListener {
@@ -34,6 +39,8 @@ public:
     virtual void on_expire(std::string_view key, std::int64_t ttl_ms) = 0;
     // The existing key is gone.
     virtual void on_erase(std::string_view key, EraseReason reason) = 0;
+    // The changes since the previous call belong together. There may be none.
+    virtual void on_operation_end() = 0;
 };
 
 }  // namespace quicksilver

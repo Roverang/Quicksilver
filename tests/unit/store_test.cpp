@@ -31,6 +31,7 @@ public:
         const char* names[] = {"command", "expired", "evicted"};
         record("erase " + std::string(key) + " " + names[static_cast<int>(reason)]);
     }
+    void on_operation_end() override { record("end"); }
 
     // Returns what was recorded since the last call.
     std::vector<std::string> take() { return std::exchange(log_, {}); }
@@ -259,7 +260,7 @@ TEST_F(StoreTest, ReportsEveryChangeAndNothingElse) {
     EXPECT_EQ(listener_.take(), Log{"erase b expired"});
     g_now += 60;
     store_.remove_expired(10);
-    EXPECT_EQ(listener_.take(), Log{"erase a expired"});
+    EXPECT_EQ(listener_.take(), (Log{"erase a expired", "end"}));
 
     store_.set("c", "3");
     store_.erase("c");
@@ -283,6 +284,35 @@ TEST_F(StoreTest, ChangeIsNotAppliedIfReportingItFails) {
     expect_failure([this] { store_.set("other", "v"); });
     expect_failure([this] { store_.erase("k"); });
     expect_failure([this] { store_.expire("k", 5); });
+}
+
+TEST_F(StoreTest, BackgroundExpirationsAreSeparateOperations) {
+    store_.set("a", "1", 10);
+    store_.set("b", "2", 20);
+    store_.set_listener(&listener_);
+    g_now += 30;
+    store_.remove_expired(10);
+    EXPECT_EQ(listener_.take(), (Log{"erase a expired", "end", "erase b expired", "end"}));
+}
+
+TEST_F(StoreTest, RestoreAppliesChangesLiterally) {
+    store_.set_listener(&listener_);
+    store_.restore_set("extended", "v", g_now - 500);  // Already past,
+    store_.restore_set("dead", "v", g_now - 500);
+    store_.restore_set("plain", "old", g_now + 10);
+    store_.restore_set("plain", "new", std::nullopt);
+    EXPECT_EQ(store_.size(), 3u) << "nothing may be reclaimed while restoring";
+    EXPECT_TRUE(store_.restore_expire("extended", g_now + 100));  // but extended later.
+    EXPECT_FALSE(store_.restore_expire("missing", g_now));
+    EXPECT_FALSE(store_.restore_erase("missing"));
+    EXPECT_EQ(listener_.take(), Log{}) << "restoring must not be logged again";
+
+    EXPECT_EQ(store_.ttl_ms("extended"), 100);
+    EXPECT_EQ(store_.ttl_ms("plain"), Store::kNoExpiration);
+    EXPECT_FALSE(has("dead"));
+    EXPECT_EQ(listener_.take(), Log{"erase dead expired"});
+    EXPECT_TRUE(store_.restore_erase("plain"));
+    EXPECT_EQ(store_.stats().dataset_bytes, Store::memory_cost("extended", "v"));
 }
 
 TEST(Clock, AdvancesInMilliseconds) {
