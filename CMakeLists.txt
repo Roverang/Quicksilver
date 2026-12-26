@@ -49,6 +49,8 @@ foreach(target quicksilver_core quicksilver)
   target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion)
 endforeach()
 
+add_subdirectory(benchmarks)
+
 if(QUICKSILVER_BUILD_TESTS)
   enable_testing()
   add_subdirectory(tests)

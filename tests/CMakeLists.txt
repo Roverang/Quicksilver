@@ -41,7 +41,8 @@ find_package(Python3 REQUIRED COMPONENTS Interpreter)
 foreach(entry
     server:Protocol server:Storage server:Concurrency server:Lifecycle server:RedisCli
     stress:Scale stress:SlowClient stress:Fairness stress:Fuzz
-    expiration:Expiration memory:Memory persistence:Persistence)
+    expiration:Expiration memory:Memory persistence:Persistence
+    loadgen:LoadGenerator)
   string(REPLACE ":" ";" entry ${entry})
   list(GET entry 0 file)
   list(GET entry 1 suite)
@@ -49,7 +50,7 @@ foreach(entry
     COMMAND ${Python3_EXECUTABLE} -B ${CMAKE_CURRENT_SOURCE_DIR}/integration/${file}_test.py
             ${suite}Test -v)
   set_tests_properties(integration.${suite} PROPERTIES
-    ENVIRONMENT "QUICKSILVER_BIN=$<TARGET_FILE:quicksilver>;QUICKSILVER_FAULTS=$<TARGET_FILE:fault_injection>"
+    ENVIRONMENT "QUICKSILVER_BIN=$<TARGET_FILE:quicksilver>;QUICKSILVER_FAULTS=$<TARGET_FILE:fault_injection>;LOADGEN_BIN=$<TARGET_FILE:loadgen>"
     SKIP_RETURN_CODE 77
     TIMEOUT 60)
 endforeach()
