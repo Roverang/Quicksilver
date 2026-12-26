@@ -4,9 +4,9 @@ An in-memory key-value server in C++17 for Linux that speaks a small subset of
 the Redis protocol (RESP2). It is an independent implementation built to study
 networking, storage and reliability. It is **not** a replacement for Redis.
 
-**Status: Phase 4 of 8.** An epoll event loop, the protocol layer, basic commands,
-a custom hash table with incremental rehashing and key expiration work. There is no
-eviction or persistence yet.
+**Status: Phase 5 of 8.** An epoll event loop, the protocol layer, basic commands,
+a custom hash table with incremental rehashing, key expiration and LRU eviction
+work. There is no persistence yet.
 
 ## Build and test
 
@@ -34,6 +34,7 @@ The `redis-cli` tests are skipped unless it is on `PATH` or named by `REDIS_CLI`
 | `--host ADDR` | `127.0.0.1` | Address to bind |
 | `--port PORT` | `6379` | TCP port; `0` picks a free one |
 | `--max-clients N` | `1000` | Simultaneous connection limit |
+| `--max-memory SIZE` | `0` (unlimited) | Limit for keys and values, e.g. `100mb`. Least recently used keys are evicted. Process memory use is higher |
 
 There is no authentication or encryption. Keep it on loopback.
 `SIGINT` or `SIGTERM` shuts it down gracefully. All data is lost on exit.
@@ -57,11 +58,13 @@ $ redis-cli DEL greeting missing
 | `GET key` | The value, or null |
 | `DEL key [key ...]` | Number of keys removed |
 | `EXPIRE key seconds` | 1, or 0 if the key does not exist. Zero or less deletes the key |
+| `INFO [section]` | Statistics. Sections: `memory`, `stats`, `keyspace` |
 | `TTL key` | Seconds left, -1 without expiration, -2 if the key does not exist |
 
 Keys and values are binary-safe. See [docs/design.md](docs/design.md) for the
 architecture, limits and known limitations, [docs/storage.md](docs/storage.md) for
-the hash table and [docs/expiration.md](docs/expiration.md) for key expiration.
+the hash table, [docs/expiration.md](docs/expiration.md) for key expiration and
+[docs/memory.md](docs/memory.md) for memory accounting and eviction.
 
 ## License
 

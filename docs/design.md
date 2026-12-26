@@ -19,11 +19,12 @@
 | `Connection` | One socket, its buffers, backpressure | `epoll` |
 | `RequestParser` | Bytes to requests, size limits | Sockets, commands |
 | `Dispatcher` | Command lookup, arity, execution | Sockets |
-| `Store` | The keyspace and expiration, on top of `HashTable` and `ExpirationHeap` | Everything above |
+| `Store` | The keyspace, expiration and eviction, on top of `HashTable`, `ExpirationHeap` and `LruList` | Everything above |
 
 The hash table is described in [storage.md](storage.md), expiration in
 [expiration.md](expiration.md). `Server` also calls `Store` directly to reclaim
-expired keys between client turns.
+expired keys between client turns. Memory accounting and eviction are described in
+[memory.md](memory.md).
 
 ## Decisions
 
@@ -99,7 +100,6 @@ startup the server raises its soft descriptor limit to fit `--max-clients`.
 
 ## Known limitations
 
-- Total memory is unbounded until Phase 5.
 - Memory is bounded per connection, not globally: many clients that each send
   large partial requests can still exhaust it.
 - Idle connections are never timed out.

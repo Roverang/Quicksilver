@@ -48,8 +48,8 @@ n is the number of keys with a deadline.
 | Earliest deadline | O(1) |
 | Active reclaiming | O(log n) per key, at most 200 keys per iteration |
 
-Adding a deadline is amortized: the heap array occasionally doubles, which copies
-16 bytes per node.
+Adding and removing are amortized: the heap array occasionally doubles, or halves
+when a quarter full, which copies 16 bytes per node.
 
 ## Durations
 
@@ -96,4 +96,3 @@ Its values count from boot and mean nothing in another boot. Phase 6 must theref
   behind.
 - After a system resume, active reclaiming may start late, because epoll timeouts
   do not count suspended time.
-- The heap array does not shrink after a mass expiration.
