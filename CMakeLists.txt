@@ -31,6 +31,7 @@ add_library(quicksilver_core STATIC
   src/network/epoll.cpp
   src/network/server.cpp
   src/persistence/crc32c.cpp
+  src/persistence/wal.cpp
   src/persistence/wal_format.cpp
   src/protocol/request_parser.cpp
   src/protocol/resp_writer.cpp
