@@ -64,11 +64,18 @@ void get(Store& store, Request& args, ByteBuffer& out) {
     }
 }
 
+void write_set_result(ByteBuffer& out, bool stored) {
+    if (stored) {
+        resp::write_simple_string(out, "OK");
+    } else {
+        resp::write_error(out, "OOM key and value exceed the configured memory limit");
+    }
+}
+
 void set(Store& store, Request& args, ByteBuffer& out) {
     // SET key value [EX seconds | PX milliseconds]
     if (args.size() == 3) {
-        store.set(std::move(args[1]), std::move(args[2]));
-        resp::write_simple_string(out, "OK");
+        write_set_result(out, store.set(std::move(args[1]), std::move(args[2])));
         return;
     }
     const bool seconds = matches(args[3], "ex");
@@ -84,8 +91,7 @@ void set(Store& store, Request& args, ByteBuffer& out) {
         write_invalid_expire_time(out, "set");
         return;
     }
-    store.set(std::move(args[1]), std::move(args[2]), ttl_ms);
-    resp::write_simple_string(out, "OK");
+    write_set_result(out, store.set(std::move(args[1]), std::move(args[2]), ttl_ms));
 }
 
 void expire(Store& store, Request& args, ByteBuffer& out) {

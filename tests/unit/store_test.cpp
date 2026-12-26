@@ -58,7 +58,7 @@ protected:
     bool has(const std::string& key) { return store_.get(key) != nullptr; }
 
     RecordingListener listener_;
-    Store store_{[] { return g_now; }};
+    Store store_{0, [] { return g_now; }};
 };
 
 TEST_F(StoreTest, KeyDisappearsExactlyAtItsDeadline) {

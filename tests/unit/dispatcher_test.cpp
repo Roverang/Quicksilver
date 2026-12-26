@@ -19,7 +19,7 @@ protected:
 
     void SetUp() override { g_now = 1000; }
 
-    Store store_{[] { return g_now; }};
+    Store store_{0, [] { return g_now; }};
     Dispatcher dispatcher_{store_};
 };
 
