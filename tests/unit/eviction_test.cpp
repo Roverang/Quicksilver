@@ -1,8 +1,6 @@
 #include <gtest/gtest.h>
 
-#include <algorithm>
 #include <cstdint>
-#include <list>
 #include <map>
 #include <random>
 #include <stdexcept>
@@ -27,6 +25,7 @@ public:
     struct Item {
         std::string value;
         std::int64_t deadline;  // Store::kNoExpiration if none.
+        std::uint64_t last_use;
     };
 
     void on_set(std::string_view key, std::string_view value, std::int64_t ttl_ms) override {
@@ -34,11 +33,12 @@ public:
         // A new node each time: assigning to the old string could keep its larger
         // buffer, and cost() depends on the capacity.
         items.erase(std::string(key));
-        items.emplace(key, Item{std::string(value), deadline_after(ttl_ms)});
+        items.emplace(key, Item{std::string(value), deadline_after(ttl_ms), ++uses_});
     }
     void on_expire(std::string_view key, std::int64_t ttl_ms) override {
         fail_if_requested();
         items.at(std::string(key)).deadline = deadline_after(ttl_ms);
+        use(std::string(key));
     }
     void on_erase(std::string_view key, EraseReason reason) override {
         fail_if_requested();
@@ -46,13 +46,21 @@ public:
         ASSERT_NE(it, items.end()) << key;
         if (reason == EraseReason::kEvicted) {
             evicted.push_back(it->first);
-            // Expired keys must be reclaimed before any valid key is evicted.
+            // Expired keys must go before any valid key, and the least recently
+            // used key before all others. The key being written counts as used.
+            ASSERT_NE(it->first, being_written);
             for (const auto& [other, item] : items) {
                 ASSERT_FALSE(is_expired(item)) << other << " was still there";
+                if (other != being_written) {
+                    ASSERT_LE(it->second.last_use, item.last_use) << other << " is older";
+                }
             }
         }
         items.erase(it);
     }
+
+    // Reads are not reported, so tests record them here.
+    void use(const std::string& key) { items.at(key).last_use = ++uses_; }
 
     static bool is_expired(const Item& item) {
         return item.deadline != Store::kNoExpiration && item.deadline <= g_now;
@@ -68,9 +76,12 @@ public:
 
     std::map<std::string, Item> items;
     std::vector<std::string> evicted;
+    std::string being_written;
     int calls_until_failure = -1;
 
 private:
+    std::uint64_t uses_ = 0;
+
     static std::int64_t deadline_after(std::int64_t ttl_ms) {
         return ttl_ms == Store::kNoExpiration ? ttl_ms : g_now + ttl_ms;
     }
@@ -125,6 +136,7 @@ TEST_F(EvictionTest, ReadsWritesAndExpireCountAsUseButTtlDoesNot) {
         store_.set(std::to_string(i), "v");
     }
     store_.get("0");
+    replica_.use("0");
     store_.set("1", "w");
     store_.expire("2", 100000);
     store_.ttl_ms("3");
@@ -151,6 +163,7 @@ TEST_F(EvictionTest, OverwritesAreAccountedForInBothDirections) {
         store_.set(std::to_string(i), "v");
     }
     // Growing the oldest key must evict others, never the key itself.
+    replica_.being_written = "0";
     ASSERT_TRUE(store_.set("0", std::string(3 * kSmall - 1, 'x')));
     EXPECT_EQ(replica_.evicted, (Keys{"1", "2", "3"}));
     check_consistency();
@@ -266,23 +279,16 @@ TEST(Eviction, UnlimitedStoreNeverEvicts) {
     EXPECT_EQ(store.stats().evicted, 0u);
 }
 
-// Every eviction must hit the key that an exact LRU model would choose.
+// The replica checks every eviction against exact LRU order and expiration rules.
 TEST(Eviction, MatchesModelUnderRandomOperations) {
     g_now = 1000;
     std::mt19937 rng(77);
     Store store(300 * kSmall, fake_clock);
     Replica replica;
     store.set_listener(&replica);
-    std::list<std::string> recency;  // Oldest first.
-    const auto use = [&](const std::string& key) {
-        recency.remove(key);
-        recency.push_back(key);
-    };
 
     for (int step = 0; step < 60000; ++step) {
         const std::string key = std::to_string(rng() % 600);
-        const std::size_t evicted_before = replica.evicted.size();
-        std::string written;
         switch (rng() % 8) {
             case 0:
             case 1:
@@ -296,23 +302,18 @@ TEST(Eviction, MatchesModelUnderRandomOperations) {
                 const std::int64_t ttl = rng() % 3 == 0
                                              ? static_cast<std::int64_t>(1 + rng() % 2000)
                                              : Store::kNoExpiration;
-                const bool stored = store.set(key, std::string(size, 'x'), ttl);
-                ASSERT_EQ(stored, kind < 98);
-                if (stored) {
-                    written = key;
-                }
+                replica.being_written = key;
+                ASSERT_EQ(store.set(key, std::string(size, 'x'), ttl), kind < 98);
+                replica.being_written.clear();
                 break;
             }
             case 4:
                 if (store.get(key) != nullptr) {
-                    use(key);
+                    replica.use(key);
                 }
                 break;
             case 5:
-                if (store.expire(key, static_cast<std::int64_t>(rng() % 2000)) &&
-                    replica.items.count(key) == 1) {
-                    use(key);
-                }
+                store.expire(key, static_cast<std::int64_t>(rng() % 2000));
                 break;
             case 6:
                 store.erase(key);
@@ -321,24 +322,7 @@ TEST(Eviction, MatchesModelUnderRandomOperations) {
                 store.remove_expired(rng() % 5);
                 g_now += static_cast<std::int64_t>(rng() % 20);
         }
-        // Check evictions against the model, then drop keys that left otherwise.
-        if (!written.empty()) {
-            recency.remove(written);
-        }
-        for (std::size_t i = evicted_before; i < replica.evicted.size(); ++i) {
-            recency.remove_if([&](const std::string& k) {
-                return k != replica.evicted[i] && replica.items.count(k) == 0 &&
-                       std::find(replica.evicted.begin() + static_cast<std::ptrdiff_t>(i),
-                                 replica.evicted.end(), k) == replica.evicted.end();
-            });
-            ASSERT_EQ(replica.evicted[i], recency.front()) << "step " << step;
-            recency.pop_front();
-        }
-        recency.remove_if([&](const std::string& k) { return replica.items.count(k) == 0; });
-        if (!written.empty()) {
-            recency.push_back(written);
-        }
-
+        ASSERT_FALSE(HasFatalFailure()) << "step " << step;
         const StoreStats stats = store.stats();
         ASSERT_LE(stats.dataset_bytes, stats.max_memory);
         ASSERT_EQ(stats.keys, replica.items.size());
