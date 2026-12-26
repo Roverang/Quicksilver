@@ -275,6 +275,22 @@ TEST_F(WalTest, RepairKeepsThePrefixAndSavesTheRest) {
     EXPECT_EQ(contents(), (Contents{{"a", "1"}, {"d", "4"}}));
 }
 
+TEST_F(WalTest, InconsistentRecordIsNeverRepaired) {
+    stop();
+    std::string payload;
+    wal::encode_change(payload, {wal::Change::Type::kSet, "a", "1", std::nullopt});
+    wal::encode_change(payload, {wal::Change::Type::kErase, "missing", {}, std::nullopt});
+    std::string header(wal::kRecordHeaderSize, '\0');
+    wal::encode_record_header(header.data(), payload, 1);
+    const std::string file = wal::encode_file_header() + header + payload;
+    write_file(file);
+    for (const bool repair : {false, true}) {
+        options_.repair = repair;
+        EXPECT_THROW(start(), std::runtime_error);
+        EXPECT_EQ(read_file(), file);
+    }
+}
+
 TEST_F(WalTest, ZeroFilledTailIsIncompleteButGarbageIsCorrupt) {
     run({"SET", "a", "1"});
     stop();

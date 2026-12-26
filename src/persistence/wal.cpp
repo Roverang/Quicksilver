@@ -273,9 +273,12 @@ void Wal::apply(Store& store, const wal::Change& change, std::int64_t clock_offs
             break;
     }
     if (!applied) {
-        // Impossible for a log written by this program, so do not guess.
-        throw WalCorruption(options_.path + " is corrupted at byte " +
-                            std::to_string(record_offset) + ": record changes a missing key");
+        // The checksums are right, so this is a bug or a foreign log rather than disk
+        // damage. Not a WalCorruption, because it must not be repaired: part of the
+        // record may have been applied already.
+        throw std::runtime_error(options_.path + " is inconsistent at byte " +
+                                 std::to_string(record_offset) +
+                                 ": record changes a missing key");
     }
 }
 
