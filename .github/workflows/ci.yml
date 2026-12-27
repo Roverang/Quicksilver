@@ -52,4 +52,14 @@ jobs:
           fi
         shell: bash
 
-      # Benchmarks are not run: shared runners give no meaningful performance results.
+  container:
+    name: Container
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Check the image and both Compose configurations
+        run: tests/docker/check.sh
+
+# Benchmarks are not run: shared runners give no meaningful performance results.

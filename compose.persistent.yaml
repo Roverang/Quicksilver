@@ -1,0 +1,10 @@
+# Persistent server: adds a write-ahead log on a named volume.
+#   docker compose -f compose.yaml -f compose.persistent.yaml up -d --build
+services:
+  quicksilver:
+    command: ["--max-memory", "100mb", "--wal", "/data/quicksilver.wal"]
+    volumes:
+      - data:/data
+
+volumes:
+  data:

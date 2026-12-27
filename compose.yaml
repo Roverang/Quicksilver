@@ -1,0 +1,20 @@
+# Ephemeral server: data is lost when it stops.
+#   docker compose up -d --build
+# For persistence, add compose.persistent.yaml.
+services:
+  quicksilver:
+    build: .
+    image: quicksilver
+    command: ["--max-memory", "100mb"]
+    ports:
+      # There is no authentication, so only this machine may connect.
+      - "127.0.0.1:${QUICKSILVER_PORT:-6379}:6379"
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
+
+  # docker compose run --rm cli SET greeting hello
+  cli:
+    image: redis:7-alpine
+    entrypoint: ["redis-cli", "-h", "quicksilver"]
+    profiles: [cli]

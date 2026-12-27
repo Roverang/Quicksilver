@@ -1,0 +1,7 @@
+# Only what the build needs.
+*
+!CMakeLists.txt
+!LICENSE
+!benchmarks
+!include
+!src
