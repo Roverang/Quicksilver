@@ -62,3 +62,8 @@ add_test(NAME integration.Crash
 set_tests_properties(integration.Crash PROPERTIES
   ENVIRONMENT "QUICKSILVER_BIN=$<TARGET_FILE:quicksilver>;QUICKSILVER_FAULTS=$<TARGET_FILE:fault_injection>"
   TIMEOUT 120)
+
+# The demonstration checks every reply, so running it keeps it from going stale.
+add_test(NAME integration.Demo
+  COMMAND ${Python3_EXECUTABLE} -B ${PROJECT_SOURCE_DIR}/scripts/demo.py $<TARGET_FILE:quicksilver>)
+set_tests_properties(integration.Demo PROPERTIES TIMEOUT 60)
