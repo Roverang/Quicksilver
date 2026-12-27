@@ -177,7 +177,7 @@ none. The reason is informational.
   number sent. A separate Python reader written from the format above must agree with
   the server's contents.
 
-A short harness run is part of the test suite. For a longer one:
+A short harness run is part of the test suite, and of every CI run. For a longer one:
 
 ```sh
 export QUICKSILVER_BIN=~/build/quicksilver/release/quicksilver
@@ -185,7 +185,31 @@ export QUICKSILVER_FAULTS=~/build/quicksilver/release/tests/libfault_injection.s
 python3 tests/integration/crash_harness.py --campaigns 200 --cycles 5 --seed 1
 ```
 
-Its limits:
+### Recorded campaigns
+
+Two separate campaigns have been recorded. Their crashes are not added up, since they
+tested different commits with different settings.
+
+| | Phase 6 acceptance | Verification before publication |
+|---|---|---|
+| Date | 2026-12-26 | 2026-12-27 |
+| Code | `ef23e5b`, tagged `p06` | `ef05be8`, with the same server and harness code |
+| Release build | 200 campaigns of 5 crashes, from seed 20000 | 60 campaigns of 5 crashes from seed 1, and 60 from seed 2 |
+| Sanitizer build | 60 campaigns of 5 crashes, from seed 20000 | Not run |
+| Crashes | 1,300 | 600 |
+| Operations acknowledged | 1,799,079 | 810,638 |
+| Evictions logged | 68,634 | 39,371 |
+| Failed campaigns | 0 | 0 |
+
+`--seed` names the first seed, and each campaign uses the next one. The two halves of
+the second campaign therefore share 59 of their 61 seeds. They repeated the same
+workloads with different process scheduling, which is weaker evidence than 120
+different ones. The two builds of the first campaign share seeds in the same way.
+
+Acknowledged operations were lost only in simulated power failures under `everysec`
+or `never`, where that is allowed. The harness fails a campaign for any other loss.
+
+### Limits of the harness
 
 - Power failures are simulated by cutting the file at a random point after the last
   synced byte. Lost or reordered pages within the unsynced part, and real hardware,
