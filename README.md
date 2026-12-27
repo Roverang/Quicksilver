@@ -1,5 +1,8 @@
 # Quicksilver
 
+[![CI](https://github.com/Roverang/Quicksilver/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/Roverang/Quicksilver/actions/workflows/ci.yml)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
 An in-memory key-value server in C++17 for Linux that speaks a small subset of
 the Redis protocol (RESP2). It is an independent implementation built to study
 networking, storage and reliability. It is **not** a replacement for Redis.
@@ -23,18 +26,27 @@ results have been published yet.
 
 ## Architecture
 
-```
- clients
-    │ RESP2 over TCP
-    ▼
- Server ── event loop on Epoll, clients in ClientTable
-    │
-    ▼
- Connection ─► RequestParser ─► Dispatcher ─► Store ─► HashTable
-    ▲                                           │      ExpirationHeap
-    │                                           │      LruList
-    │                                           ▼
-    └── replies, sent after the commit ◄────── Wal ─► log file
+```mermaid
+flowchart TB
+    clients([Clients]) <-->|RESP2 over TCP| Connection
+
+    subgraph network [Network: one thread]
+        Server[Server<br/>event loop on epoll] --> ClientTable
+        ClientTable --> Connection[Connection<br/>buffers, backpressure]
+    end
+
+    Connection --> RequestParser --> Dispatcher
+    Dispatcher --> Store
+
+    subgraph storage [Storage]
+        Store --> HashTable[HashTable<br/>incremental rehashing]
+        Store --> ExpirationHeap[ExpirationHeap<br/>deadlines]
+        Store --> LruList[LruList<br/>eviction order]
+    end
+
+    Store -->|every change| Wal[Wal<br/>write-ahead log]
+    Server -->|commit before replies| Wal
+    Wal <-->|append, sync, replay| file[(Log file)]
 ```
 
 Each iteration of the event loop executes the requests of all ready clients, writes
@@ -56,6 +68,97 @@ default sync policy, an acknowledged write is therefore already on disk.
 | [expiration.md](docs/expiration.md) | Key expiration |
 | [memory.md](docs/memory.md) | Memory accounting and LRU eviction |
 | [persistence.md](docs/persistence.md) | Guarantees, recovery and log format |
+
+## Demonstration
+
+```sh
+scripts/check.sh release    # build and test
+scripts/demo.py             # add --pause 2 to present or record it
+```
+
+The script starts a real server on a free port with a temporary log, and compares
+every reply with the expected one. It is also part of the test suite. Its output:
+
+<details open>
+<summary>SET and GET, expiration, LRU eviction, the log, <code>kill -9</code> and recovery</summary>
+
+```console
+== Start with a 1 MB limit and a write-ahead log
+$ quicksilver --max-memory 1mb --wal demo.wal
+recovered 0 keys from 0 operations
+
+== SET and GET
+> SET greeting "hello world"
+OK
+> GET greeting
+"hello world"
+
+== TTL expiration
+> SET session abc123 EX 1
+OK
+> TTL session
+(integer) 1
+(wait 1.2 seconds)
+> GET session
+(nil)
+> TTL session
+(integer) -2
+
+== LRU eviction: three photos fit into 1 MB, a fourth does not
+> SET photo:1 (300000 bytes)
+OK
+> SET photo:2 (300000 bytes)
+OK
+> SET photo:3 (300000 bytes)
+OK
+(read greeting and photo:1, which leaves photo:2 as least recently used)
+> GET greeting
+"hello world"
+> GET photo:1
+(300000 bytes)
+> SET photo:4 (300000 bytes)
+OK
+> GET photo:2
+(nil)
+> GET photo:1
+(300000 bytes)
+evicted_keys: 1
+
+== Write-ahead log, decoded by an independent reader
+> SET durable yes
+OK
+1: set greeting "hello world"
+2: set session "abc123"
+3: erase session (expired)
+4: set photo:1 (300000 bytes)
+5: set photo:2 (300000 bytes)
+6: set photo:3 (300000 bytes)
+7: erase photo:2 (evicted) + set photo:4 (300000 bytes)
+8: set durable "yes"
+
+== Forced termination: no chance to save anything
+$ kill -9 <server>
+server killed
+
+== Restart and recovery
+$ quicksilver --max-memory 1mb --wal demo.wal
+recovered 5 keys from 8 operations
+> GET durable
+"yes"
+> GET greeting
+"hello world"
+> GET photo:4
+(300000 bytes)
+(expired and evicted keys stay gone)
+> GET session
+(nil)
+> GET photo:2
+(nil)
+
+All replies were as expected.
+```
+
+</details>
 
 ## Build and test
 
@@ -83,23 +186,33 @@ cmake --build --preset release
 
 ### Test results
 
-Last verified on 2026-12-27 from a clean export of the committed sources, on Ubuntu
-26.04 under WSL2 with GCC 15.2:
+[CI](https://github.com/Roverang/Quicksilver/actions/workflows/ci.yml) builds every
+push on Ubuntu 24.04 and runs all 164 tests in both a release build and a debug build
+with AddressSanitizer and UndefinedBehaviorSanitizer. It fails if a test is skipped.
+The 164 tests are 149 unit tests and 15 integration tests, including the `redis-cli`
+tests, a short crash-recovery run and the demonstration.
+
+The last full local run was on 2026-12-27 at `ef05be8`, before the demonstration was
+added as a test, on Ubuntu 26.04 under WSL2 with GCC 15.2:
 
 | Check | Result |
 |---|---|
 | Release build | 163 of 163 tests passed |
 | Debug build with AddressSanitizer and UndefinedBehaviorSanitizer | 163 of 163 tests passed |
 | Compiler warnings | None |
-| Crash harness, 120 campaigns of 5 cycles, seeds 1 and 2 | 600 crashes, 0 failed campaigns |
 
-The 163 tests are 149 unit tests and 14 integration suites, including the `redis-cli`
-tests. The crash harness kills the server and simulates power failures by cutting the
-unsynced end of the log, and checks each recovery against the guarantees of the sync
-policy in use: `always` may lose no acknowledged operation, while `everysec` and
-`never` may lose recent ones in a power failure. Real power failures have not been
-tested; see
-[docs/persistence.md](docs/persistence.md#testing).
+**Crash recovery** was tested in two separate campaigns with the
+[crash harness](docs/persistence.md#recorded-campaigns), which kills the server,
+simulates power failures and checks every recovery:
+
+| Campaign | Code | Crashes | Failures |
+|---|---|---|---|
+| Phase 6 acceptance, 2026-12-26 | `ef23e5b` (`p06`) | 1,300: 1,000 release, 300 with sanitizers | 0 |
+| Verification before publication, 2026-12-27 | `ef05be8` | 600, release | 0 |
+
+A failure means that a recovery broke the guarantees of the sync policy in use:
+`always` may lose no acknowledged operation, while `everysec` and `never` may lose
+recent ones in a power failure. Real power failures have not been tested.
 
 ## Run
 
