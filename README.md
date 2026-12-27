@@ -59,6 +59,7 @@ default sync policy, an acknowledged write is therefore already on disk.
 | `tests/unit/` | GoogleTest unit tests |
 | `tests/integration/` | Python tests against the real server, and the crash harness |
 | `benchmarks/` | Load generator and benchmark runner (in progress) |
+| `tests/docker/` | Check of the container image and Compose configurations |
 | `docs/` | Design documents |
 
 | Document | Topic |
@@ -68,6 +69,50 @@ default sync policy, an acknowledged write is therefore already on disk.
 | [expiration.md](docs/expiration.md) | Key expiration |
 | [memory.md](docs/memory.md) | Memory accounting and LRU eviction |
 | [persistence.md](docs/persistence.md) | Guarantees, recovery and log format |
+| [demo.md](docs/demo.md) | Recording the demonstration |
+| [interview-guide.md](docs/interview-guide.md) | Summary of the design, complexity and trade-offs |
+
+## Quick start with Docker
+
+Requires Docker with Compose. The image contains only the server and the C++ runtime
+and runs as an unprivileged user.
+
+```sh
+git clone https://github.com/Roverang/Quicksilver.git
+cd Quicksilver
+docker compose up -d --build
+docker compose run --rm cli SET greeting "hello world"
+docker compose run --rm cli GET greeting
+docker compose down
+```
+
+This server is ephemeral: its data is gone when it stops. `cli` runs `redis-cli` in a
+container of its own. An installed `redis-cli` can connect to port 6379 directly.
+
+For a server that keeps its data in a write-ahead log on a named volume, name both
+files:
+
+```sh
+export COMPOSE_FILE=compose.yaml:compose.persistent.yaml   # Linux, macOS, WSL
+docker compose up -d --build
+docker compose run --rm cli SET durable yes
+docker compose kill quicksilver                            # SIGKILL
+docker compose up -d
+docker compose run --rm cli GET durable                    # yes
+docker compose down                                        # add -v to delete the data
+```
+
+In PowerShell, use
+`$env:COMPOSE_FILE = "compose.yaml;compose.persistent.yaml"`.
+
+The port is published on `127.0.0.1` only; `QUICKSILVER_PORT` changes its number. The
+server warns that it listens on a non-loopback address, which is necessary inside a
+container. There is no authentication, so without Compose, keep the address too:
+
+```sh
+docker build -t quicksilver .
+docker run --rm -p 127.0.0.1:6379:6379 quicksilver --max-memory 100mb
+```
 
 ## Demonstration
 
@@ -77,7 +122,8 @@ scripts/demo.py             # add --pause 2 to present or record it
 ```
 
 The script starts a real server on a free port with a temporary log, and compares
-every reply with the expected one. It is also part of the test suite. Its output:
+every reply with the expected one. It is also part of the test suite.
+[docs/demo.md](docs/demo.md) explains how to record it. Its output:
 
 <details open>
 <summary>SET and GET, expiration, LRU eviction, the log, <code>kill -9</code> and recovery</summary>
@@ -190,7 +236,9 @@ cmake --build --preset release
 push on Ubuntu 24.04 and runs all 164 tests in both a release build and a debug build
 with AddressSanitizer and UndefinedBehaviorSanitizer. It fails if a test is skipped.
 The 164 tests are 149 unit tests and 15 integration tests, including the `redis-cli`
-tests, a short crash-recovery run and the demonstration.
+tests, a short crash-recovery run and the demonstration. A separate job builds the
+container image and runs [tests/docker/check.sh](tests/docker/check.sh), which checks
+both Compose configurations, including recovery after `SIGKILL`.
 
 The last full local run was on 2026-12-27 at `ef05be8`, before the demonstration was
 added as a test, on Ubuntu 26.04 under WSL2 with GCC 15.2:
@@ -289,6 +337,7 @@ Keys and values are binary-safe.
 
 - The log is never compacted, so it and the recovery time grow with every write.
 - One thread executes all commands, so throughput does not scale with cores.
+- No performance results have been published. Benchmarking is not finished.
 - No replication, clustering, transactions, authentication or encryption.
 - `--max-memory` limits the dataset, not the memory of the whole process.
 
