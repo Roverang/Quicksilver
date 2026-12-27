@@ -71,13 +71,14 @@ class Demo:
         self.client = Client(int(ready.group(1)))
         return match.group(1)
 
-    def call(self, *args, expect):
+    def call(self, *args, expect, pause=True):
         words = [show(a) if isinstance(a, bytes) else f'"{a}"' if " " in str(a) else str(a)
                  for a in args]
         reply = self.client.call(*args)
         self.say(f"> {' '.join(words)}\n{show(reply)}")
         self.check(" ".join(words), reply, expect)
-        time.sleep(self.pause / 4)
+        if pause:
+            time.sleep(self.pause / 4)
 
     def info(self, field):
         text = self.client.call("INFO").decode()
@@ -106,7 +107,8 @@ class Demo:
         self.call("GET", "greeting", expect=b"hello world")
 
         self.title("TTL expiration")
-        self.call("SET", "session", "abc123", "EX", 1, expect="OK")
+        self.call("SET", "session", "abc123", "EX", 1, expect="OK",
+                  pause=False)  # The time to live is running.
         self.call("TTL", "session", expect=1)
         self.say("(wait 1.2 seconds)")
         time.sleep(1.2)
