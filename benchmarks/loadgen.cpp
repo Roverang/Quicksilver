@@ -163,9 +163,9 @@ public:
         std::vector<epoll_event> events(512);
         std::vector<char> buffer(256 * 1024);
         while (outstanding_ > 0) {
-            const int n = ::epoll_wait(epoll, events.data(), static_cast<int>(events.size()), 10000);
+            const int n = ::epoll_wait(epoll, events.data(), static_cast<int>(events.size()), 60000);
             if (n == 0) {
-                std::fprintf(stderr, "no reply for 10 seconds\n");
+                std::fprintf(stderr, "no reply for 60 seconds\n");
                 std::exit(1);
             }
             for (int i = 0; i < n; ++i) {

@@ -134,7 +134,7 @@ def table_sync(r):
 
 def table_probe(r):
     return markdown(["", "p50 ms", "p95 ms", "p99 ms", "Maximum ms"], [
-        ["4 KiB append + `fdatasync`"] + [spread(r.values("sync", f), 1e-3) for f in (
+        ["4 KiB append + `fdatasync`"] + [spread(r.values("disk", f), 1e-3) for f in (
             "p50_us", "p95_us", "p99_us", "max_us")]])
 
 

@@ -12,6 +12,7 @@ Nothing is filtered: a failed run aborts the program, and all others are recorde
 
 import argparse
 import datetime
+import fcntl
 import json
 import os
 import platform
@@ -148,15 +149,16 @@ class Bench:
 
     def rounds(self, count, combinations):
         for number in range(self.options.rounds or count):
+            self.probe_disk(number)  # Shows whether the machine was disturbed.
             order = list(combinations)
             self.random.shuffle(order)
             for combination in order:
                 yield number, combination
 
-    def record(self, **fields):
+    def record(self, to=None, **fields):
         fields = {"experiment": self.experiment, "time": time.time(),
                   "load_average": os.getloadavg()[0], **fields}
-        with open(os.path.join(self.options.output, f"{self.experiment}.jsonl"), "a") as f:
+        with open(os.path.join(self.options.output, f"{to or self.experiment}.jsonl"), "a") as f:
             f.write(json.dumps(fields) + "\n")
 
     def load(self, server, **options):
@@ -212,7 +214,7 @@ class Bench:
         os.close(fd)
         os.unlink(path)
         times.sort()
-        self.record(round=number, probe="fdatasync", p50_us=times[249], p95_us=times[474],
+        self.record(to="disk", round=number, p50_us=times[249], p95_us=times[474],
                     p99_us=times[494], max_us=times[-1])
 
     # Experiments.
@@ -223,10 +225,6 @@ class Bench:
                         for share in (100, 90, 10, 0)]
         for number, (kind, wal, share) in self.rounds(7, combinations):
             self.workload(number, kind, wal, clients=50, requests=100_000, get_percent=share)
-
-    def run_sync(self):
-        for number in range(self.options.rounds or 5):
-            self.probe_disk(number)
 
     def run_clients(self):
         combinations = [(kind, wal, 0, n) for kind, wal in self.servers()
@@ -498,6 +496,12 @@ def main():
     environment = describe_environment(options)
     if re.match(r"(9p|drvfs|tmpfs|nfs|fuse)", environment["filesystem"]):
         sys.exit(f"error: {options.data} is not on a native filesystem")
+    os.makedirs(options.data, exist_ok=True)
+    lock = open(os.path.join(options.data, "lock"), "w")
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except BlockingIOError:
+        sys.exit("error: another benchmark is running, which would distort both")
     bench = Bench(options)
     with open(os.path.join(options.output, "environment.jsonl"), "a") as f:
         f.write(json.dumps({"experiments": options.experiments, **environment}) + "\n")
