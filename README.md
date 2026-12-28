@@ -116,6 +116,10 @@ docker run --rm -p 127.0.0.1:6379:6379 quicksilver --max-memory 100mb
 
 ## Demonstration
 
+![Recorded terminal session: SET and GET, expiration, eviction, the log, kill -9 and recovery](docs/images/demo.gif)
+
+This is a recording of `scripts/demo.py`. To run it yourself:
+
 ```sh
 scripts/check.sh release    # build and test
 scripts/demo.py             # add --pause 2 to present or record it
@@ -123,10 +127,10 @@ scripts/demo.py             # add --pause 2 to present or record it
 
 The script starts a real server on a free port with a temporary log, and compares
 every reply with the expected one. It is also part of the test suite.
-[docs/demo.md](docs/demo.md) explains how to record it. Its output:
+[docs/demo.md](docs/demo.md) explains how the recording was made.
 
-<details open>
-<summary>SET and GET, expiration, LRU eviction, the log, <code>kill -9</code> and recovery</summary>
+<details>
+<summary>The same output as text</summary>
 
 ```console
 == Start with a 1 MB limit and a write-ahead log
@@ -233,20 +237,20 @@ cmake --build --preset release
 ### Test results
 
 [CI](https://github.com/Roverang/Quicksilver/actions/workflows/ci.yml) builds every
-push on Ubuntu 24.04 and runs all 164 tests in both a release build and a debug build
+push on Ubuntu 24.04 and runs all 165 tests in both a release build and a debug build
 with AddressSanitizer and UndefinedBehaviorSanitizer. It fails if a test is skipped.
-The 164 tests are 149 unit tests and 15 integration tests, including the `redis-cli`
+The 165 tests are 150 unit tests and 15 integration tests, including the `redis-cli`
 tests, a short crash-recovery run and the demonstration. A separate job builds the
 container image and runs [tests/docker/check.sh](tests/docker/check.sh), which checks
 both Compose configurations, including recovery after `SIGKILL`.
 
-The last full local run was on 2026-12-27 at `ef05be8`, before the demonstration was
-added as a test, on Ubuntu 26.04 under WSL2 with GCC 15.2:
+The last full local run was on 2026-12-28 at `df5c69c`, on Ubuntu 26.04 under WSL2
+with GCC 15.2:
 
 | Check | Result |
 |---|---|
-| Release build | 163 of 163 tests passed |
-| Debug build with AddressSanitizer and UndefinedBehaviorSanitizer | 163 of 163 tests passed |
+| Release build | 165 of 165 tests passed |
+| Debug build with AddressSanitizer and UndefinedBehaviorSanitizer | 165 of 165 tests passed |
 | Compiler warnings | None |
 
 **Crash recovery** was tested in two separate campaigns with the

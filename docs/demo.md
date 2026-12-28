@@ -17,23 +17,25 @@ section follow at a quarter of that.
 
 ## Record
 
-With [asciinema](https://docs.asciinema.org/manual/cli/), which records text rather
+With [asciinema](https://docs.asciinema.org/manual/cli/) 3, which records text rather
 than video:
 
 ```sh
-asciinema rec --command "scripts/demo.py --pause 2" demo.cast
-asciinema play demo.cast
+asciinema rec --headless --return --window-size 100x30 --capture-env TERM \
+    --command "scripts/demo.py --pause 2" docs/images/demo.cast
+asciinema play docs/images/demo.cast
 ```
 
 To show it where only images work, such as a README, convert it to a GIF with
 [agg](https://docs.asciinema.org/manual/agg/):
 
 ```sh
-agg --font-size 20 demo.cast demo.gif
+agg --font-size 16 --last-frame-duration 6 docs/images/demo.cast docs/images/demo.gif
 ```
 
-These commands follow the tools' documentation. The repository contains no recording,
-and the tools are not part of the tests. Any screen recorder works as well.
+`--return` passes on the script's exit status, so a failed demonstration is noticed.
+The recording in this repository was made this way on 2026-12-28 with asciinema 3.2.1
+and agg 1.9.0. Neither tool is needed to build or test Quicksilver.
 
 ## Before sharing
 
