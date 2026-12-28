@@ -62,4 +62,17 @@ jobs:
       - name: Check the image and both Compose configurations
         run: tests/docker/check.sh
 
+  release-archive:
+    name: Release archive
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Build twice and compare
+        run: scripts/build_release.sh ci
+
+      - name: Test the packaged binary
+        run: scripts/check_release.sh
+
 # Benchmarks are not run: shared runners give no meaningful performance results.
