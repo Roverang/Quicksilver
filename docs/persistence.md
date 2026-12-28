@@ -193,7 +193,7 @@ tested different commits with different settings.
 | | Phase 6 acceptance | Verification before publication |
 |---|---|---|
 | Date | 2026-12-26 | 2026-12-27 |
-| Code | `ef23e5b`, tagged `p06` | `ef05be8`, with the same server and harness code |
+| Code | `29ce60b`, tagged `p06` | `9dfde7a`, with the same server and harness code |
 | Release build | 200 campaigns of 5 crashes, from seed 20000 | 60 campaigns of 5 crashes from seed 1, and 60 from seed 2 |
 | Sanitizer build | 60 campaigns of 5 crashes, from seed 20000 | Not run |
 | Crashes | 1,300 | 600 |

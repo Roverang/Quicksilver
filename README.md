@@ -247,7 +247,7 @@ tests, a short crash-recovery run and the demonstration. A separate job builds t
 container image and runs [tests/docker/check.sh](tests/docker/check.sh), which checks
 both Compose configurations, including recovery after `SIGKILL`.
 
-The last full local run was on 2026-12-28 at `df5c69c`, on Ubuntu 26.04 under WSL2
+The last full local run was on 2026-12-28 at `2663be4`, on Ubuntu 26.04 under WSL2
 with GCC 15.2:
 
 | Check | Result |
@@ -262,8 +262,8 @@ simulates power failures and checks every recovery:
 
 | Campaign | Code | Crashes | Failures |
 |---|---|---|---|
-| Phase 6 acceptance, 2026-12-26 | `ef23e5b` (`p06`) | 1,300: 1,000 release, 300 with sanitizers | 0 |
-| Verification before publication, 2026-12-27 | `ef05be8` | 600, release | 0 |
+| Phase 6 acceptance, 2026-12-26 | `29ce60b` (`p06`) | 1,300: 1,000 release, 300 with sanitizers | 0 |
+| Verification before publication, 2026-12-27 | `9dfde7a` | 600, release | 0 |
 
 A failure means that a recovery broke the guarantees of the sync policy in use:
 `always` may lose no acknowledged operation, while `everysec` and `never` may lose
@@ -349,6 +349,12 @@ Keys and values are binary-safe.
 - `--max-memory` limits the dataset, not the memory of the whole process.
 
 Each design document lists the limitations of its part.
+
+## AI assistance
+
+Quicksilver was developed with assistance from Claude Code for implementation, testing
+and documentation. I directed the project scope, development priorities and acceptance
+criteria.
 
 ## License
 

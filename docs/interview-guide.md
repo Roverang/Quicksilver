@@ -119,5 +119,6 @@ until the sync completes.
   and real hardware were not tested.
 - One operation can still take long: deleting many keys, or evicting many small ones
   for a large value.
-- The repository's commits name an AI assistant as co-author. Be ready to say how you
-  worked with it, and to explain any part of the code yourself.
+- Claude Code assisted with implementation, testing and documentation, as the README
+  says. Be ready to say how you worked with it, and to explain any part of the code
+  yourself.
