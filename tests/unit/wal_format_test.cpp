@@ -19,6 +19,21 @@ TEST(Crc32c, MatchesPublishedVectors) {  // RFC 3720, appendix B.4.
     EXPECT_EQ(crc32c(""), 0U);
 }
 
+TEST(Crc32c, ImplementationsAgree) {  // Otherwise logs could not move between machines.
+    EXPECT_EQ(crc32c_portable("123456789"), 0xe3069283U);
+    std::mt19937 random(1);
+    std::string data(300, '\0');
+    for (char& c : data) {
+        c = static_cast<char>(random());
+    }
+    for (std::size_t offset = 0; offset < 8; ++offset) {  // Every alignment and tail length.
+        for (std::size_t size = 0; size + offset <= data.size(); ++size) {
+            const std::string_view part = std::string_view(data).substr(offset, size);
+            ASSERT_EQ(crc32c(part), crc32c_portable(part)) << offset << ", " << size;
+        }
+    }
+}
+
 TEST(WalFormat, FileHeader) {
     const std::string header = encode_file_header();
     ASSERT_EQ(header.size(), kFileHeaderSize);

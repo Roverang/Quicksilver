@@ -33,12 +33,17 @@ int main() {
             value[0] = static_cast<char>(i);
             sink = quicksilver::crc32c(value);
         });
+        const double portable = microseconds_per_call(calls, [&](int i) {
+            value[0] = static_cast<char>(i);
+            sink = quicksilver::crc32c_portable(value);
+        });
         const double copying = microseconds_per_call(calls, [&](int i) {
             value[0] = static_cast<char>(i);
             copy.assign(value);
             sink = static_cast<unsigned char>(copy[size / 2]);
         });
-        std::printf("{\"value_size\": %zu, \"crc32c_us\": %.4f, \"copy_us\": %.4f}\n", size,
-                    checksum, copying);
+        std::printf("{\"value_size\": %zu, \"crc32c_us\": %.4f, \"portable_us\": %.4f, "
+                    "\"copy_us\": %.4f}\n",
+                    size, checksum, portable, copying);
     }
 }

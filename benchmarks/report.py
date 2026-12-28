@@ -232,8 +232,9 @@ def table_checksum(r):
     for size in (100, 1024, 16384):
         where = dict(value_size=size)
         rows.append([f"{size:,} B", spread(r.values("checksum", "crc32c_us", **where)),
+                     spread(r.values("checksum", "portable_us", **where)),
                      spread(r.values("checksum", "copy_us", **where))])
-    return markdown(["Value", "CRC-32C µs", "Copy µs"], rows)
+    return markdown(["Value", "CRC-32C µs", "Without SSE 4.2 µs", "Copy µs"], rows)
 
 
 def table_values_cpu(r):
