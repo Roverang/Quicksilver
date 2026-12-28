@@ -1,5 +1,5 @@
 cmake_minimum_required(VERSION 3.21)
-project(quicksilver VERSION 0.1.0 LANGUAGES CXX)
+project(quicksilver VERSION 0.9.0 LANGUAGES CXX)
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
   message(FATAL_ERROR "Quicksilver targets Linux. On Windows, build inside WSL.")

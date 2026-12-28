@@ -8,8 +8,11 @@ the Redis protocol (RESP2). It is an independent implementation built to study
 networking, storage and reliability. It is **not** a replacement for Redis.
 
 **Status: phases 1 to 6 of 8 are complete** (tags `p01` to `p06`). Phase 7,
-benchmarking, is in progress: its tools are in `benchmarks/`, but no performance
-results have been published yet.
+benchmarking, is paused: its tools are in `benchmarks/`, but no performance results
+have been published yet.
+
+[Version 0.9.0](https://github.com/Roverang/Quicksilver/releases/tag/v0.9.0) is a
+pre-release with a ready-made binary for x86-64 Linux and installation instructions.
 
 ## Features
 
